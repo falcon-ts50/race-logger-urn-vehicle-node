@@ -1,0 +1,18 @@
+# firmware / IDE
+.pio/
+.vscode/
+.idea/
+*.bin
+*.elf
+*.map
+# runtime data / privacy
+recordings/
+measurements/
+*.log
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+# OS
+.DS_Store
+Thumbs.db
