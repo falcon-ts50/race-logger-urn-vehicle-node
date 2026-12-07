@@ -4,6 +4,8 @@ The project is separated from [Race Logger URN](https://github.com/falcon-ts50/r
 
 ## M0 — software scaffold and MCU smoke test
 - [x] Requirements, architecture, BOM and safety requirements drafted.
+- [x] **CAN FD mandatory**: selected T-CAN485 + MCP2518FD/ATA6560, documented in ADR 0002.
+- [ ] Verify SPI/CS/INT free GPIO and 3,3/5-V compatibility of the real module before ordering.
 - [x] Host-side example stream and parser tests prepared.
 - [ ] Verify purchased T-CAN485 revision from photographs and schematic.
 - [ ] Compile PlatformIO firmware for this exact revision.
@@ -17,11 +19,16 @@ The project is separated from [Race Logger URN](https://github.com/falcon-ts50/r
 - [ ] microSD append-only capture with monotonic timestamps, overflow/error counters.
 - [ ] 30-minute bench run; validate timestamps, recovery and missing-data behavior.
 
-## M2 — passive CAN, LAB ONLY
-- [ ] Test TWAI listen-only with independent sender and known payloads.
-- [ ] Compare transmitted and captured frames; track dropped frames.
-- [ ] Confirm absence of transmitter activity and ACK on lab bus.
-- [ ] Ensure there is no remote CAN transmit API in this firmware variant.
+## M2 — passive **CAN FD**, LAB ONLY
+- [ ] Identify actual MCP2518FD/ATA6560 module revision and oscillator; confirm voltage and IRQ wiring with an exact schematic.
+- [ ] Configure **MCP2518FD Listen Only**, verify reported operation mode and hardware ATA6560 Silent mode if accessible.
+- [ ] Confirm the onboard TWAI is not electrically connected to FD traffic and cannot generate error frames.
+- [ ] Receive separate laboratory Classical CAN and CAN FD frames, including 12-, 32- and 64-byte payloads.
+- [ ] Verify IDE, DLC (raw 0–15), FDF, BRS and ESI preservation and correct DLC-to-byte lengths.
+- [ ] Test both nominal arbitration and FD data bit rates within the real **5 Mbit/s ATA6560** physical limit.
+- [ ] Stress SPI + microSD concurrently, measure FIFO overruns, loss counters, event timestamps and Bluetooth-preview drops.
+- [ ] Confirm no ACK/error frames/transmissions on a known-terminated isolated test bus.
+- [ ] No transmit API in the M2 firmware; no connection to real vehicle before [SAFETY.md](SAFETY.md) gates.
 
 ## M3 — gated vehicle stationary experiment
 - [ ] Complete [SAFETY.md](SAFETY.md) hardware gate.
