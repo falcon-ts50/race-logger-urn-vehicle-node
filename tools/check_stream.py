@@ -13,6 +13,11 @@ class FormatError(ValueError):
     pass
 
 
+# Raw CAN FD DLC -> physical payload byte count, ISO 11898-1.
+# Codes above 8 are NOT equal to the number of bytes.
+CAN_FD_DLC_LENGTHS = tuple(range(9)) + (12, 16, 20, 24, 32, 48, 64)
+
+
 @dataclass(frozen=True)
 class ParsedStream:
     counts: dict[str, int]
@@ -46,7 +51,7 @@ def read_stream(lines: list[str] | tuple[str, ...]) -> ParsedStream:
             if len(record) < 5 or record[0] != "URN1":
                 raise FormatError("missing URN1 prefix or fields")
             kind = record[1]
-            if kind not in {"H", "G", "I", "C"}:
+            if kind not in {"H", "G", "I", "C", "F"}:
                 raise FormatError(f"unknown record type {kind!r}")
             seq = int(record[2])
             device_us = int(record[3])
@@ -76,23 +81,38 @@ def read_stream(lines: list[str] | tuple[str, ...]) -> ParsedStream:
                     raise FormatError("invalid IMU fields")
                 for index in range(4, 10):
                     require_float(record[index], "IMU reading")
-            else:
-                if len(record) != 9:
+            elif kind in {"C", "F"}:
+                if len(record) != (9 if kind == "C" else 10):
                     raise FormatError("invalid CAN fields")
                 if not record[4] or len(record[4]) > 8:
                     raise FormatError("invalid CAN ID")
                 identifier = int(record[4], 16)
-                extended, rtr, dlc = map(int, record[5:8])
-                if extended not in (0, 1) or rtr not in (0, 1):
-                    raise FormatError("CAN flags must be 0/1")
+                extended = int(record[5])
+                if extended not in (0, 1):
+                    raise FormatError("CAN IDE must be 0/1")
                 if identifier > (0x1FFFFFFF if extended else 0x7FF) or identifier < 0:
                     raise FormatError("CAN ID out of range")
-                if not (0 <= dlc <= 8):
-                    raise FormatError("CAN 2.0 payload has 0..8 bytes")
-                if len(record[8]) != (0 if rtr else 2 * dlc):
+                if kind == "C":
+                    rtr, dlc = map(int, record[6:8])
+                    if rtr not in (0, 1):
+                        raise FormatError("CAN RTR must be 0/1")
+                    if not (0 <= dlc <= 8):
+                        raise FormatError("CAN 2.0 payload has 0..8 bytes")
+                    payload_hex = record[8]
+                    expected_bytes = 0 if rtr else dlc
+                else:
+                    # FDF=1 is encoded by the F record type; RTR is invalid for CAN FD.
+                    brs, esi, raw_dlc = map(int, record[6:9])
+                    if brs not in (0, 1) or esi not in (0, 1):
+                        raise FormatError("CAN FD BRS/ESI must be 0/1")
+                    if not (0 <= raw_dlc <= 15):
+                        raise FormatError("CAN FD DLC must be 0..15")
+                    payload_hex = record[9]
+                    expected_bytes = CAN_FD_DLC_LENGTHS[raw_dlc]
+                if len(payload_hex) != 2 * expected_bytes:
                     raise FormatError("CAN DLC/data mismatch")
                 try:
-                    bytes.fromhex(record[8])
+                    bytes.fromhex(payload_hex)
                 except ValueError as exc:
                     raise FormatError("CAN data is not hex") from exc
             counts[kind] += 1

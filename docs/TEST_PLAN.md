@@ -7,7 +7,9 @@ python tools/check_stream.py samples/demo.urnlog
 python -m unittest discover -s tests -v
 ```
 
-Expected: known H/G/I/C records accepted, malformed numbers and CAN payloads rejected, duplicates/gaps detectable.
+Expected: known H/G/I/C/**F** records accepted; Classical CAN remains backward compatible, FD raw DLC maps to **0–64 bytes**; malformed BRS/ESI, ID, DLC, numbers and payloads rejected; duplicates/gaps detectable.
+
+Also run `python tools/check_stream.py samples/demo-canfd.urnlog` after the CAN FD protocol fixtures are added.
 
 ## T1 — USB-powered ESP32 board only
 
@@ -38,11 +40,15 @@ Expected: known H/G/I/C records accepted, malformed numbers and CAN payloads rej
 - [ ] Controlled power interruption: detect incomplete final record; retain earlier valid frames.
 - [ ] Force queue overload in laboratory: report drops rather than silently discarding records.
 
-## T5 — dedicated laboratory CAN network
-
-- [ ] Known frames and termination configuration.
-- [ ] TWAI listen-only verified: absolutely no transmit/ACK.
-- [ ] Compare IDs, DLCs, data bytes and loss count under increasing load.
+## T5 — dedicated laboratory CAN FD network (no Audi)
+- [ ] Verify MCP2518FD/ATA6560 module revision, logic/power rails, exposed NSIL/STBY and separate CS/INT.
+- [ ] Set nominal arbitration and data phases within proven transceiver and board limits.
+- [ ] Check MCU SPI reads under simultaneous microSD writes; detect FIFO overruns.
+- [ ] **MCP2518FD Listen Only** verified via operation register; verify ATA6560 hardware Silent where wired.
+- [ ] No transmissions, ACK or error frames from the instrument on a laboratory network with independent active nodes.
+- [ ] Compare 11-bit/29-bit IDs, FDF, BRS, ESI, raw DLC and original bytes; test 8, 12, 32, 48, 64-byte payloads.
+- [ ] Confirm onboard TWAI is **disconnected from FD** and independently test Classic-only behavior when required.
+- [ ] Report source loss and Bluetooth transport loss separately under increasing CAN FD load.
 
 ## T6 — stationary vehicle only, after safety gate
 
