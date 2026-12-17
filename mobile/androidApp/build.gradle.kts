@@ -8,6 +8,7 @@ plugins {
 android {
     namespace = "io.github.falconts50.urn.mobile"
     compileSdk = 37
+    compileSdkMinor = 1
     defaultConfig {
         applicationId = "io.github.falconts50.urn.mobile"
         minSdk = 26

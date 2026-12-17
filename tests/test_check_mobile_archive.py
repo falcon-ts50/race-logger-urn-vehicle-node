@@ -119,6 +119,20 @@ class MobileArchiveValidationTest(unittest.TestCase):
         with self.assertRaisesRegex(InvalidArchive, "Event count"):
             validate(self.path)
 
+    def test_malformed_manifest_root_is_a_reportable_validation_error(self):
+        entries = minimal_entries()
+        entries["manifest.json"] = b"[]"
+        self.write(entries)
+        with self.assertRaisesRegex(InvalidArchive, "Manifest must be a JSON object"):
+            validate(self.path)
+
+    def test_malformed_diagnostics_root_is_a_reportable_validation_error(self):
+        entries = minimal_entries()
+        entries["diagnostics.json"] = b"[]"
+        self.write(entries)
+        with self.assertRaisesRegex(InvalidArchive, "Diagnostics must be a JSON object"):
+            validate(self.path)
+
 
 if __name__ == "__main__":
     unittest.main()

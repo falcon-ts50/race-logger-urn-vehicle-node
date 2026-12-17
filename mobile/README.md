@@ -35,7 +35,7 @@
 
 ## Сборка
 
-Версии закреплены в `gradle/libs.versions.toml` и Gradle Wrapper. Нужен **полный JDK 21**, Android SDK platform 37 для сборки Android, а для iOS — macOS с совместимым Xcode. Android-прототип рассчитан на API 26 и выше.
+Версии закреплены в `gradle/libs.versions.toml` и Gradle Wrapper. Нужен **полный JDK 21**, Android SDK platform 37.1 для сборки Android, а для iOS — macOS с совместимым Xcode. Android-прототип рассчитан на API 26 и выше.
 
 Из каталога `mobile`:
 

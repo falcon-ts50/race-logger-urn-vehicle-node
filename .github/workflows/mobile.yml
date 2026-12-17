@@ -35,7 +35,7 @@ jobs:
           java-version: '21'
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - name: Install Android SDK packages
-        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.0.0"'
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" "build-tools;36.0.0"'
       - name: Test shared core and build Android
         run: ./gradlew :core:jvmTest :sharedUi:jvmTest :androidApp:assembleDebug --stacktrace --console=plain --no-daemon
       - name: Validate archive fixtures independently

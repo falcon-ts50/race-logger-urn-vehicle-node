@@ -13,7 +13,11 @@ kotlin {
     }
     android {
         namespace = "io.github.falconts50.urn.mobile.core"
-        compileSdk = 37
+        compileSdk {
+            version = release(37) {
+                minorApiLevel = 1
+            }
+        }
         minSdk = 26
         compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
     }

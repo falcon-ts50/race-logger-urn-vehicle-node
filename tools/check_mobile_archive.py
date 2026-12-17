@@ -106,7 +106,9 @@ def validate(path: Path) -> dict:
         require(hashlib.sha256(entries[filename]).hexdigest() == digest, f"SHA-256 mismatch: {filename}")
 
     manifest = _json(entries["manifest.json"])
-    require(manifest.get("format") == "urn-mobile-telemetry" and manifest.get("schemaVersion") == 1,
+    require(isinstance(manifest, dict), "Manifest must be a JSON object")
+    require(manifest.get("format") == "urn-mobile-telemetry" and type(manifest.get("schemaVersion")) is int
+            and manifest.get("schemaVersion") == 1,
             "Unsupported mobile archive format/version")
     require(manifest.get("status") in {"COMPLETED", "INTERRUPTED"}, "Archive is not finalized")
     require(manifest.get("recorderPlatform") in {"IOS", "ANDROID"}, "Missing recorder platform")
@@ -116,17 +118,22 @@ def validate(path: Path) -> dict:
     _name(manifest.get("sessionId"), "session ID")
     _integer(manifest.get("startedAtEpochMillis"), "start time")
     metadata = manifest.get("metadata", {})
+    require(isinstance(metadata, dict), "Metadata must be a JSON object")
     for kind in ("vehicle", "venue", "layout"):
         profile = metadata.get(kind, {})
+        require(isinstance(profile, dict), f"{kind} profile must be a JSON object")
         _name(profile.get("id"), f"{kind} ID")
         _name(profile.get("name"), f"{kind} name")
     require(metadata["layout"].get("venueId") == metadata["venue"]["id"], "Layout/venue mismatch")
     source_list = manifest.get("sources", [])
+    require(isinstance(source_list, list) and all(isinstance(s, dict) for s in source_list),
+            "Sources must be an array of objects")
     sources = {source["id"]: source for source in source_list}
     require(bool(sources) and len(sources) == len(source_list), "Missing or duplicate sources")
 
     definitions = _json(entries["channels.json"])
     require(isinstance(definitions, list), "Expected channel array")
+    require(all(isinstance(channel, dict) for channel in definitions), "Channels must be objects")
     channels = {channel["id"]: channel for channel in definitions}
     require(bool(channels) and len(channels) == len(definitions), "Missing or duplicate channels")
     for channel in definitions:
@@ -138,6 +145,7 @@ def validate(path: Path) -> dict:
     has_vehicle = any(channel["stream"] == "VEHICLE" for channel in definitions)
     require(("vehicle.csv" in entries) == has_vehicle, "Vehicle stream declaration mismatch")
     diagnostics = _json(entries["diagnostics.json"])
+    require(isinstance(diagnostics, dict), "Diagnostics must be a JSON object")
     duration_us = _integer(diagnostics.get("durationMillis"), "duration") * 1000
     counts = collections.Counter()
     last_times = {}
