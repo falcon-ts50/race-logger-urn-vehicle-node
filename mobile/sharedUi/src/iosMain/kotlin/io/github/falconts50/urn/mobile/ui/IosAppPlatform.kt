@@ -21,10 +21,12 @@ import platform.Foundation.NSUUID
 import platform.Foundation.NSUserDomainMask
 import platform.Foundation.create
 import platform.Foundation.dataWithContentsOfFile
+import platform.Foundation.dateWithTimeIntervalSince1970
 import platform.Foundation.timeIntervalSince1970
 import platform.Foundation.writeToFile
 import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIViewController
+import platform.UIKit.popoverPresentationController
 import platform.posix.memcpy
 
 class IosAppPlatform(private val presenter: () -> UIViewController?) : AppPlatform {
@@ -39,7 +41,7 @@ class IosAppPlatform(private val presenter: () -> UIViewController?) : AppPlatfo
     override fun formatTimestamp(epochMillis: Long): String = NSDateFormatter().apply {
         locale = NSLocale(localeIdentifier = "ru_RU")
         dateFormat = "dd.MM.yyyy HH:mm"
-    }.stringFromDate(NSDate(timeIntervalSince1970 = epochMillis / 1_000.0))
+    }.stringFromDate(NSDate.dateWithTimeIntervalSince1970(epochMillis / 1_000.0))
 
     override suspend fun readText(name: String): String? = withContext(Dispatchers.Default) {
         storageMutex.withLock {
