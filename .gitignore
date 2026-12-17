@@ -16,3 +16,11 @@ __pycache__/
 # OS
 .DS_Store
 Thumbs.db
+# Kotlin mobile builds and local toolchains
+**/.gradle/
+**/.kotlin/
+**/build/
+**/local.properties
+**/xcuserdata/
+**/DerivedData/
+*.xcuserstate

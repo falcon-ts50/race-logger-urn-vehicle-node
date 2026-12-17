@@ -1,0 +1,95 @@
+// !$*UTF8*$!
+{
+    archiveVersion = 1;
+    classes = {};
+    objectVersion = 56;
+    objects = {
+
+/* Begin PBXBuildFile section */
+        A00000000000000000000002 /* URNMobileApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000003 /* URNMobileApp.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+        A00000000000000000000003 /* URNMobileApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = URNMobileApp.swift; sourceTree = "<group>"; };
+        A00000000000000000000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+        A00000000000000000000005 /* RaceLoggerURN.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = RaceLoggerURN.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+        A00000000000000000000006 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+        A00000000000000000000007 = {isa = PBXGroup; children = (A00000000000000000000008 /* iosApp */, A00000000000000000000009 /* Products */); sourceTree = "<group>"; };
+        A00000000000000000000008 /* iosApp */ = {isa = PBXGroup; children = (A00000000000000000000003 /* URNMobileApp.swift */, A00000000000000000000004 /* Info.plist */); path = iosApp; sourceTree = "<group>"; };
+        A00000000000000000000009 /* Products */ = {isa = PBXGroup; children = (A00000000000000000000005 /* RaceLoggerURN.app */); name = Products; sourceTree = "<group>"; };
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+        A00000000000000000000001 /* iosApp */ = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = A00000000000000000000010;
+            buildPhases = (A00000000000000000000011 /* Build Kotlin framework */, A00000000000000000000012 /* Sources */, A00000000000000000000006 /* Frameworks */, A00000000000000000000013 /* Resources */);
+            buildRules = ();
+            dependencies = ();
+            name = iosApp;
+            productName = RaceLoggerURN;
+            productReference = A00000000000000000000005 /* RaceLoggerURN.app */;
+            productType = "com.apple.product-type.application";
+        };
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+        A00000000000000000000014 /* Project object */ = {
+            isa = PBXProject;
+            attributes = {LastSwiftUpdateCheck = 2700; LastUpgradeCheck = 2700; TargetAttributes = {A00000000000000000000001 = {CreatedOnToolsVersion = 27.0; }; }; };
+            buildConfigurationList = A00000000000000000000015;
+            compatibilityVersion = "Xcode 14.0";
+            developmentRegion = ru;
+            hasScannedForEncodings = 0;
+            knownRegions = (ru, en, Base);
+            mainGroup = A00000000000000000000007;
+            productRefGroup = A00000000000000000000009 /* Products */;
+            projectDirPath = "";
+            projectRoot = "";
+            targets = (A00000000000000000000001 /* iosApp */);
+        };
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+        A00000000000000000000013 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+        A00000000000000000000011 /* Build Kotlin framework */ = {
+            isa = PBXShellScriptBuildPhase;
+            alwaysOutOfDate = 1;
+            buildActionMask = 2147483647;
+            files = ();
+            inputPaths = ();
+            name = "Build Kotlin framework";
+            outputPaths = ();
+            runOnlyForDeploymentPostprocessing = 0;
+            shellPath = /bin/sh;
+            shellScript = "set -eu\ncd \"$SRCROOT/..\"\n./gradlew :sharedUi:embedAndSignAppleFrameworkForXcode --no-daemon\n";
+        };
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+        A00000000000000000000012 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000002 /* URNMobileApp.swift in Sources */); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+        A00000000000000000000016 /* Debug project */ = {isa = XCBuildConfiguration; buildSettings = {CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES; DEBUG_INFORMATION_FORMAT = dwarf; ENABLE_TESTABILITY = YES; GCC_OPTIMIZATION_LEVEL = 0; IPHONEOS_DEPLOYMENT_TARGET = 16.0; ONLY_ACTIVE_ARCH = YES; SDKROOT = iphoneos; SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; }; name = Debug; };
+        A00000000000000000000017 /* Release project */ = {isa = XCBuildConfiguration; buildSettings = {CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; IPHONEOS_DEPLOYMENT_TARGET = 16.0; SDKROOT = iphoneos; SWIFT_COMPILATION_MODE = wholemodule; SWIFT_OPTIMIZATION_LEVEL = "-O"; }; name = Release; };
+        A00000000000000000000018 /* Debug target */ = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; ENABLE_USER_SCRIPT_SANDBOXING = NO; FRAMEWORK_SEARCH_PATHS = ("$(inherited)", "$(SRCROOT)/../sharedUi/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)"); GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = iosApp/Info.plist; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks"); MARKETING_VERSION = 0.1.0; OTHER_LDFLAGS = ("$(inherited)", "-framework", SharedUi); PRODUCT_BUNDLE_IDENTIFIER = io.github.falconts50.urn.mobile; PRODUCT_NAME = RaceLoggerURN; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 1; }; name = Debug; };
+        A00000000000000000000019 /* Release target */ = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; ENABLE_USER_SCRIPT_SANDBOXING = NO; FRAMEWORK_SEARCH_PATHS = ("$(inherited)", "$(SRCROOT)/../sharedUi/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)"); GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = iosApp/Info.plist; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks"); MARKETING_VERSION = 0.1.0; OTHER_LDFLAGS = ("$(inherited)", "-framework", SharedUi); PRODUCT_BUNDLE_IDENTIFIER = io.github.falconts50.urn.mobile; PRODUCT_NAME = RaceLoggerURN; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 1; }; name = Release; };
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+        A00000000000000000000010 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000018 /* Debug target */, A00000000000000000000019 /* Release target */); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+        A00000000000000000000015 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000016 /* Debug project */, A00000000000000000000017 /* Release project */); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+/* End XCConfigurationList section */
+    };
+    rootObject = A00000000000000000000014 /* Project object */;
+}
