@@ -40,7 +40,7 @@ Also run `python tools/check_stream.py samples/demo-canfd.urnlog` after the CAN 
 - [ ] Controlled power interruption: detect incomplete final record; retain earlier valid frames.
 - [ ] Force queue overload in laboratory: report drops rather than silently discarding records.
 
-## T5 — dedicated laboratory CAN FD network (no Audi)
+## T5 — dedicated laboratory CAN FD network (no vehicle connected)
 - [ ] Verify MCP2518FD/ATA6560 module revision, logic/power rails, exposed NSIL/STBY and separate CS/INT.
 - [ ] Set nominal arbitration and data phases within proven transceiver and board limits.
 - [ ] Check MCU SPI reads under simultaneous microSD writes; detect FIFO overruns.
