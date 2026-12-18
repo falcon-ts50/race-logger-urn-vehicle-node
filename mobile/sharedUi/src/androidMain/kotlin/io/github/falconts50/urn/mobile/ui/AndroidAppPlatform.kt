@@ -18,7 +18,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Local, private storage. Sharing grants access to one exported archive, not all recordings. */
-class AndroidAppPlatform(private val context: Context) : AppPlatform {
+class AndroidAppPlatform(private val context: Context, override val sensors: PhoneSensors) : AppPlatform {
     override val platformName: String = "ANDROID"
     private val storageMutex = Mutex()
     private val records = File(context.filesDir, "records")

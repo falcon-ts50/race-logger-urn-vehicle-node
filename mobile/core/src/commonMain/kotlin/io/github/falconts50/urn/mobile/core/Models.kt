@@ -184,7 +184,7 @@ data class SessionManifest(
     val format: String = "urn-mobile-telemetry",
     val captureKind: String = "REAL_VEHICLE",
     val testFixture: Boolean = true,
-    val appVersion: String = "0.1.0-m0",
+    val appVersion: String = "0.1.1",
     val clockId: String = "synthetic-session-clock",
     val timeUnit: String = "us",
 ) {

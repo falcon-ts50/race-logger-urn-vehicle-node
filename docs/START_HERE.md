@@ -1,4 +1,6 @@
-# Start here — existing GitHub repository
+# Start with the phone recorder
+
+Follow the [mobile quick start](../mobile/README.md) to record a session without external equipment. The [three configurations](decisions/0003-phone-recorder.md) share one phone-owned archive. The commands below are for optional reader development.
 
 Repository: https://github.com/falcon-ts50/race-logger-urn-vehicle-node
 

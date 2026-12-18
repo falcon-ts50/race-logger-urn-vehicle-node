@@ -11,7 +11,8 @@ class DemoSource(val scenario: DemoScenario) {
     val sources: List<SourceDescriptor> = buildList {
         add(SourceDescriptor("phone-motion", "SYNTHETIC_MOTION", "Тестовые датчики движения"))
         add(SourceDescriptor("phone-location", "SYNTHETIC_LOCATION", "Тестовая геопозиция"))
-        if (hasAdapter) add(SourceDescriptor("vehicle-adapter", "SYNTHETIC_ADAPTER", "Тестовый автомобильный источник"))
+        if (hasAdapter) add(SourceDescriptor("vehicle-adapter", "SYNTHETIC_ADAPTER",
+            if (scenario == DemoScenario.PARTIAL_ADAPTER) "Тестовый OBD-адаптер" else "Тестовый модуль URN CAN FD"))
     }
 
     val hasAdapter: Boolean get() = scenario != DemoScenario.PHONE_ONLY
@@ -109,9 +110,9 @@ class DemoRecorder(
     scenario: DemoScenario,
     private val maxDurationMillis: Long = 60_000,
     maxSamples: Int = 100_000,
-) {
+) : MobileRecorder {
     private val source = DemoSource(scenario)
-    val channels: List<ChannelDefinition> = source.channels
+    override val channels: List<ChannelDefinition> = source.channels
     private val recorder = TelemetryRecorder(
         SessionManifest(sessionId, startedAtEpochMillis, platform, metadata, scenario, source.sources),
         channels, maxDurationMillis, maxSamples,
@@ -125,7 +126,7 @@ class DemoRecorder(
         source.sources.forEach { recorder.recordEvent(RecordingEvent(0, "SOURCE_STATE", it.id, AcquisitionState.RECEIVING), 0) }
     }
 
-    fun advanceTo(elapsedMillis: Long): RecorderSnapshot {
+    override fun advanceTo(elapsedMillis: Long): RecorderSnapshot {
         require(elapsedMillis >= 0)
         if (!recorder.snapshot().isRecording) return snapshot()
         if (elapsedMillis < lastRequestedMillis) {
@@ -143,18 +144,18 @@ class DemoRecorder(
         return snapshot()
     }
 
-    fun snapshot(): RecorderSnapshot {
+    override fun snapshot(): RecorderSnapshot {
         val current = recorder.snapshot()
         return RecorderSnapshot(current.elapsedMillis, current.isRecording,
             source.adapterConnected(current.elapsedMillis), current.latestSamples,
             current.sampleCount, current.eventCount, current.stopReason)
     }
 
-    fun finish(elapsedMillis: Long): RecordedSession {
+    override fun finish(elapsedMillis: Long): RecordedSession {
         advanceTo(elapsedMillis)
         if (recorder.snapshot().isRecording) recorder.finish(elapsedMillis)
         return recordedSession()
     }
 
-    fun recordedSession(): RecordedSession = recorder.recordedSession()
+    override fun recordedSession(): RecordedSession = recorder.recordedSession()
 }

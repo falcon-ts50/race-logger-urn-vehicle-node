@@ -33,6 +33,7 @@ data class HistoryItem(
     val id: String,
     val title: String,
     val car: String,
+    val testFixture: Boolean,
     val timestamp: String,
     val durationMillis: Long,
     val scenario: DemoScenario?,
@@ -47,6 +48,8 @@ data class AppState(
     val busy: Boolean = false,
     val catalog: ProfileCatalog = ProfileCatalog(),
     val scenario: DemoScenario = DemoScenario.PHONE_ONLY,
+    val device: Boolean = false,
+    val location: Boolean = false,
     val recording: Boolean = false,
     val elapsedMillis: Long = 0,
     val adapterConnected: Boolean? = null,
@@ -69,7 +72,8 @@ class AppController(
     val state: StateFlow<AppState> = mutableState.asStateFlow()
     private val indexJson = Json { encodeDefaults = true }
     private var index = SessionIndex()
-    private var recorder: DemoRecorder? = null
+    private var recorder: MobileRecorder? = null
+    private var sink: PhoneSink? = null
     private var startedMonotonicMicros = 0L
     private var pendingSession: RecordedSession? = null
 
@@ -110,12 +114,21 @@ class AppController(
             require(session.manifest.status != SessionStatus.IN_PROGRESS) { "Незавершённая запись в истории: $id" }
             historyItem(session)
         }
-        mutableState.value = AppState(loading = false, storageReady = true, catalog = catalog, history = history,
+        mutableState.value = AppState(loading = false, storageReady = true, catalog = catalog, history = history, device = platform.sensors != null,
             notice = if (recovered) "Восстановлена сохранённая часть предыдущей записи. Её состояние отмечено в истории." else null)
     }
 
-    fun selectScenario(scenario: DemoScenario) {
-        if (!mutableState.value.recording && !mutableState.value.busy) mutableState.update { it.copy(scenario = scenario) }
+    fun selectInput(scenario: DemoScenario?) {
+        val state = mutableState.value
+        if (state.recording || state.busy || state.pendingSave || (scenario == null && platform.sensors == null)) return
+        mutableState.update { it.copy(device = scenario == null, location = false,
+            scenario = scenario ?: DemoScenario.PHONE_ONLY, readings = emptyList(), adapterConnected = null,
+            elapsedMillis = 0, sampleCount = 0, notice = null) }
+    }
+
+    fun includeLocation(enabled: Boolean) {
+        mutableState.update { if (it.device && !it.recording && !it.busy && !it.pendingSave)
+            it.copy(location = enabled) else it }
     }
 
     fun addVehicle(name: String) = changeCatalog { catalog ->
@@ -168,15 +181,18 @@ class AppController(
         mutableState.update { it.copy(catalog = catalog, notice = "Выбор сохранён для следующих записей.") }
     }
 
-    fun start() = action("Не удалось начать тестовую запись") {
+    fun start() = action("Не удалось начать запись") {
         check(recorder == null && pendingSession == null) { "Сначала завершите сохранение предыдущей записи" }
         val metadata = requireNotNull(mutableState.value.catalog.selectedMetadata()) {
             "Выберите машину, место и конфигурацию"
         }
         val sessionId = platform.newId().also(::requireSafeId)
-        val newRecorder = DemoRecorder(sessionId = sessionId, startedAtEpochMillis = platform.epochMillis(),
-            platform = RecorderPlatform.valueOf(platform.platformName), metadata = metadata,
-            scenario = mutableState.value.scenario)
+        val state = mutableState.value
+        val os = RecorderPlatform.valueOf(platform.platformName)
+        startedMonotonicMicros = platform.monotonicMicros()
+        val newRecorder = if (state.device) {
+            PhoneCapture(sessionId, platform.epochMillis(), startedMonotonicMicros, os, metadata, state.location)
+        } else DemoRecorder(sessionId, platform.epochMillis(), os, metadata, state.scenario)
         newRecorder.advanceTo(0)
         // Publish data before the pointer. A failed index write never reports a started recording.
         writeSession(newRecorder.recordedSession())
@@ -184,13 +200,32 @@ class AppController(
         writeIndex(next)
         index = next
         recorder = newRecorder
-        startedMonotonicMicros = platform.monotonicMicros()
-        mutableState.update { it.copy(notice = null, error = null, readings = emptyList()) }
+        mutableState.update { it.copy(notice = null, error = null, readings = emptyList(), location = false) }
+        if (newRecorder is PhoneCapture) {
+            val handle = PhoneSink(newRecorder, platform::monotonicMicros,
+                { message -> mutableState.update { it.copy(notice = message) } },
+                { stop() })
+            sink = handle
+            val available = try { platform.sensors?.start(state.location, handle) == true }
+                catch (_: Exception) { false }
+            if (!available) {
+                stopSensors()
+                complete(newRecorder.recordedSession().markInterrupted())
+                error("Не удалось запустить датчики телефона. Можно проверить запись в режиме имитации.")
+            }
+        } else startedMonotonicMicros = platform.monotonicMicros()
         publish(newRecorder.snapshot(), newRecorder.channels)
-        runDemo(newRecorder)
+        runCapture(newRecorder)
     }
 
-    private fun runDemo(owner: DemoRecorder) {
+    private fun stopSensors() {
+        val handle = sink ?: return
+        handle.active = false
+        sink = null
+        platform.sensors?.stop()
+    }
+
+    private fun runCapture(owner: MobileRecorder) {
         scope.launch {
             var lastCheckpointMillis = 0L
             while (true) {
@@ -213,8 +248,9 @@ class AppController(
                             }
                         } catch (e: Exception) {
                             if (e is CancellationException) throw e
+                            stopSensors()
                             recorder = null
-                            pendingSession = owner.recordedSession().markInterrupted()
+                            if (pendingSession == null) pendingSession = owner.recordedSession().markInterrupted()
                             mutableState.update { it.copy(recording = false, pendingSave = true,
                                 error = "Запись остановлена: не удалось сохранить данные. Повторите сохранение. ${detail(e)}") }
                             finished = true
@@ -239,6 +275,7 @@ class AppController(
     }
 
     private suspend fun complete(session: RecordedSession) {
+        stopSensors()
         recorder = null
         pendingSession = session
         mutableState.update { it.copy(recording = false, pendingSave = true) }
@@ -251,7 +288,8 @@ class AppController(
         mutableState.update {
             it.copy(pendingSave = false, elapsedMillis = session.diagnostics.durationMillis,
                 history = listOf(historyItem(session)) + it.history.filterNot { h -> h.id == session.manifest.sessionId },
-                notice = "Тестовая запись сохранена. ZIP доступен на вкладке «Заезды».", error = null)
+                notice = if (session.samples.isEmpty()) "Запись сохранена без измерений. Проверьте доступность датчиков."
+                    else "Запись сохранена на телефоне. ZIP доступен на вкладке «Заезды».", error = null)
         }
     }
 
@@ -259,7 +297,8 @@ class AppController(
         check(recorder == null) { "Сначала остановите запись" }
         val session = readSession(id)
         val bytes = withContext(workerDispatcher) { ArchiveExporter.export(session) }
-        val outcome = platform.shareArchive("urn-test-${session.manifest.sessionId}.zip", bytes)
+        val prefix = if (session.manifest.testFixture) "urn-test" else "urn-phone"
+        val outcome = platform.shareArchive("$prefix-${session.manifest.sessionId}.zip", bytes)
         mutableState.update { it.copy(notice = outcome) }
     }
 
@@ -300,7 +339,7 @@ class AppController(
         val metadata = session.manifest.metadata
         val title = if (metadata.venue.name == metadata.layout.name) metadata.venue.name
             else "${metadata.venue.name} · ${metadata.layout.name}"
-        return HistoryItem(session.manifest.sessionId, title, metadata.vehicle.name,
+        return HistoryItem(session.manifest.sessionId, title, metadata.vehicle.name, session.manifest.testFixture,
             platform.formatTimestamp(session.manifest.startedAtEpochMillis), session.diagnostics.durationMillis,
             session.manifest.scenario, session.manifest.status == SessionStatus.INTERRUPTED, session.samples.size, metadata.tyreModel)
     }
@@ -312,11 +351,12 @@ class AppController(
     }
     private suspend fun writeSession(session: RecordedSession) {
         val id = session.manifest.sessionId.also(::requireSafeId)
-        platform.writeText(sessionFile(id), CoreJson.encodeSession(session))
+        val encoded = withContext(workerDispatcher) { CoreJson.encodeSession(session) }
+        platform.writeText(sessionFile(id), encoded)
     }
     private suspend fun writeIndex(value: SessionIndex) = platform.writeText(INDEX_FILE, indexJson.encodeToString(value))
-    private fun elapsedMillis() = ((platform.monotonicMicros() - startedMonotonicMicros) / 1_000L).coerceAtLeast(0L)
-    fun close() { scope.cancel() }
+    private fun elapsedMillis() = (platform.monotonicMicros() - startedMonotonicMicros).coerceAtLeast(0L).let { (it + 999L) / 1_000L }
+    fun close() { stopSensors(); scope.cancel() }
 
     private companion object {
         const val CATALOG_FILE = "profiles-v1.json"
