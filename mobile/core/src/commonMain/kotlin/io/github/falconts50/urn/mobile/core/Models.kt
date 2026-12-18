@@ -57,8 +57,12 @@ data class SessionMetadata(
     val vehicle: VehicleProfile,
     val venue: VenueProfile,
     val layout: LayoutProfile,
+    val tyreModel: String? = null,
 ) {
-    init { require(layout.venueId == venue.id) { "Layout belongs to another venue" } }
+    init {
+        require(layout.venueId == venue.id) { "Layout belongs to another venue" }
+        tyreModel?.let(::validName)
+    }
 }
 
 @Serializable
@@ -70,8 +74,11 @@ data class ProfileCatalog(
     val selectedVenueId: String? = null,
     val lastLayoutByVenue: Map<String, String> = emptyMap(),
     val schemaVersion: Int = 1,
+    val tyreModelByVehicle: Map<String, String> = emptyMap(),
 ) {
     init {
+        require(tyreModelByVehicle.keys.all { id -> vehicles.any { it.id == id } })
+        tyreModelByVehicle.values.forEach(::validName)
         require(schemaVersion == 1) { "Unsupported profile schema: $schemaVersion" }
         require(vehicles.map { it.id }.distinct().size == vehicles.size) { "Duplicate vehicle IDs" }
         require(venues.map { it.id }.distinct().size == venues.size) { "Duplicate venue IDs" }
@@ -87,7 +94,7 @@ data class ProfileCatalog(
         val vehicle = vehicles.find { it.id == selectedVehicleId } ?: return null
         val venue = venues.find { it.id == selectedVenueId } ?: return null
         val layout = layouts.find { it.id == lastLayoutByVenue[venue.id] && it.venueId == venue.id } ?: return null
-        return SessionMetadata(vehicle, venue, layout)
+        return SessionMetadata(vehicle, venue, layout, tyreModelByVehicle[vehicle.id])
     }
 }
 

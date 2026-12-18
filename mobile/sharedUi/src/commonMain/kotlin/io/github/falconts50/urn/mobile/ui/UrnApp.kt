@@ -100,7 +100,7 @@ private fun RecordScreen(state: AppState, controller: AppController, openProfile
     Panel {
         ProfileSelection(state, controller)
         TextButton(onClick = openProfiles, enabled = !state.recording && !state.busy && !state.pendingSave) {
-            Text("Добавить машину или трассу")
+            Text("Машина, шины и трасса")
         }
     }
     Panel {
@@ -192,6 +192,9 @@ private fun ProfileSelection(state: AppState, controller: AppController) {
     val enabled = state.storageReady && !state.recording && !state.busy && !state.pendingSave
     ChoiceField("Машина", catalog.selectedVehicleId,
         catalog.vehicles.map { it.id to it.name }, enabled, controller::selectVehicle)
+    catalog.selectedVehicleId?.let { id ->
+        Text("Шины · " + (catalog.tyreModelByVehicle[id] ?: "модель не указана"), color = Muted)
+    }
     ChoiceField("Автодром или маршрут", catalog.selectedVenueId,
         catalog.venues.map { it.id to it.name }, enabled, controller::selectVenue)
     ChoiceField("Конфигурация", catalog.selectedVenueId?.let { catalog.lastLayoutByVenue[it] },
@@ -207,6 +210,20 @@ private fun ProfilesScreen(state: AppState, controller: AppController) {
     val enabled = state.storageReady && !state.recording && !state.busy && !state.pendingSave
     SectionTitle("Мои профили", "У места может быть несколько конфигураций. Последний выбор запоминается отдельно для каждого места.")
     Panel { ProfileSelection(state, controller) }
+    state.catalog.selectedVehicleId?.let { id ->
+        val saved = state.catalog.tyreModelByVehicle[id].orEmpty()
+        var model by remember(id, saved) { mutableStateOf(saved) }
+        Panel {
+            Text("Шины выбранной машины", style = MaterialTheme.typography.titleMedium)
+            OutlinedTextField(value = model, onValueChange = { if (it.length <= 128) model = it },
+                label = { Text("Марка и модель шин") }, placeholder = { Text("Например, Michelin Pilot Sport 5") },
+                enabled = enabled, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Text("Для следующих заездов. Чтобы убрать модель, очисти поле и сохрани.", color = Muted)
+            Button(onClick = { controller.saveTyreModel(id, model) }, enabled = enabled && model.trim() != saved) {
+                Text("Сохранить шины")
+            }
+        }
+    }
     ProfileEditor("Добавить машину", "Название машины", "Например: Audi A5", vehicleName,
         enabled, { vehicleName = it }, { controller.addVehicle(vehicleName) })
     ProfileEditor("Добавить место", "Название автодрома или маршрута", "Например: Игора Драйв", venueName,
@@ -260,6 +277,7 @@ private fun HistoryScreen(state: AppState, controller: AppController) {
             }
             Text(item.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Text(item.car, style = MaterialTheme.typography.bodyMedium)
+            item.tyreModel?.let { Text("Шины · $it", color = Muted) }
             Text(item.timestamp, color = Muted, style = MaterialTheme.typography.bodySmall)
             Text("${scenarioTitle(item.scenario)} · ${item.sampleCount} отсчётов", color = Muted,
                 style = MaterialTheme.typography.bodySmall)
