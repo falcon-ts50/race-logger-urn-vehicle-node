@@ -1,0 +1,352 @@
+package io.github.falconts50.urn.mobile.ui
+
+import io.github.falconts50.urn.mobile.core.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+@Serializable
+private data class SessionIndex(
+    val schemaVersion: Int = 1,
+    val sessionIds: List<String> = emptyList(),
+    val activeSessionId: String? = null,
+)
+
+data class ReadingUi(val label: String, val value: String, val unit: String, val stale: Boolean)
+
+data class HistoryItem(
+    val id: String,
+    val title: String,
+    val car: String,
+    val timestamp: String,
+    val durationMillis: Long,
+    val scenario: DemoScenario?,
+    val interrupted: Boolean,
+    val sampleCount: Int,
+)
+
+data class AppState(
+    val loading: Boolean = true,
+    val storageReady: Boolean = false,
+    val busy: Boolean = false,
+    val catalog: ProfileCatalog = ProfileCatalog(),
+    val scenario: DemoScenario = DemoScenario.PHONE_ONLY,
+    val recording: Boolean = false,
+    val elapsedMillis: Long = 0,
+    val adapterConnected: Boolean? = null,
+    val readings: List<ReadingUi> = emptyList(),
+    val sampleCount: Int = 0,
+    val history: List<HistoryItem> = emptyList(),
+    val pendingSave: Boolean = false,
+    val error: String? = null,
+    val notice: String? = null,
+)
+
+/** A single recorder owner for the application. Changing screens never changes this owner. */
+class AppController(
+    private val platform: AppPlatform,
+    private val workerDispatcher: CoroutineDispatcher = Dispatchers.Default,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val gate = Mutex()
+    private val mutableState = MutableStateFlow(AppState())
+    val state: StateFlow<AppState> = mutableState.asStateFlow()
+    private val indexJson = Json { encodeDefaults = true }
+    private var index = SessionIndex()
+    private var recorder: DemoRecorder? = null
+    private var startedMonotonicMicros = 0L
+    private var pendingSession: RecordedSession? = null
+
+    init {
+        scope.launch {
+            gate.withLock {
+                try {
+                    load()
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    mutableState.update {
+                        it.copy(loading = false, storageReady = false,
+                            error = "Не удалось прочитать сохранённые данные. Файлы не перезаписаны. ${detail(e)}")
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun load() {
+        val catalog = platform.readText(CATALOG_FILE)?.let(CoreJson::decodeCatalog) ?: ProfileCatalog()
+        index = platform.readText(INDEX_FILE)?.let { indexJson.decodeFromString<SessionIndex>(it) } ?: SessionIndex()
+        require(index.schemaVersion == 1) { "Неподдерживаемая версия истории" }
+        index.sessionIds.forEach(::requireSafeId)
+        index.activeSessionId?.let(::requireSafeId)
+        var recovered = false
+        index.activeSessionId?.let { activeId ->
+            val checkpoint = readSession(activeId)
+            val finalized = checkpoint.markInterrupted()
+            writeSession(finalized)
+            val next = index.copy(sessionIds = (listOf(activeId) + index.sessionIds).distinct(), activeSessionId = null)
+            writeIndex(next)
+            index = next
+            recovered = true
+        }
+        val history = index.sessionIds.map { id ->
+            val session = readSession(id)
+            require(session.manifest.status != SessionStatus.IN_PROGRESS) { "Незавершённая запись в истории: $id" }
+            historyItem(session)
+        }
+        mutableState.value = AppState(loading = false, storageReady = true, catalog = catalog, history = history,
+            notice = if (recovered) "Восстановлена сохранённая часть предыдущей записи. Её состояние отмечено в истории." else null)
+    }
+
+    fun selectScenario(scenario: DemoScenario) {
+        if (!mutableState.value.recording && !mutableState.value.busy) mutableState.update { it.copy(scenario = scenario) }
+    }
+
+    fun addVehicle(name: String) = changeCatalog { catalog ->
+        val vehicle = VehicleProfile(platform.newId(), profileName(name))
+        catalog.copy(vehicles = catalog.vehicles + vehicle, selectedVehicleId = vehicle.id)
+    }
+
+    fun addVenue(name: String) = changeCatalog { catalog ->
+        val venue = VenueProfile(platform.newId(), profileName(name))
+        catalog.copy(venues = catalog.venues + venue, selectedVenueId = venue.id)
+    }
+
+    fun addLayout(name: String) = changeCatalog { catalog ->
+        val venueId = requireNotNull(catalog.selectedVenueId) { "Сначала выберите место" }
+        val layout = LayoutProfile(platform.newId(), venueId, profileName(name))
+        catalog.copy(layouts = catalog.layouts + layout,
+            lastLayoutByVenue = catalog.lastLayoutByVenue + (venueId to layout.id))
+    }
+
+    fun selectVehicle(id: String) = changeCatalog { catalog ->
+        require(catalog.vehicles.any { it.id == id })
+        catalog.copy(selectedVehicleId = id)
+    }
+
+    fun selectVenue(id: String) = changeCatalog { catalog ->
+        require(catalog.venues.any { it.id == id })
+        val firstLayout = catalog.layouts.firstOrNull { it.venueId == id }
+        val choices = if (catalog.lastLayoutByVenue[id] == null && firstLayout != null)
+            catalog.lastLayoutByVenue + (id to firstLayout.id) else catalog.lastLayoutByVenue
+        catalog.copy(selectedVenueId = id, lastLayoutByVenue = choices)
+    }
+
+    fun selectLayout(id: String) = changeCatalog { catalog ->
+        val venueId = requireNotNull(catalog.selectedVenueId)
+        require(catalog.layouts.any { it.id == id && it.venueId == venueId })
+        catalog.copy(lastLayoutByVenue = catalog.lastLayoutByVenue + (venueId to id))
+    }
+
+    private fun changeCatalog(transform: (ProfileCatalog) -> ProfileCatalog) = action("Не удалось сохранить профиль") {
+        check(recorder == null && pendingSession == null) { "Сначала завершите сохранение записи" }
+        val catalog = transform(mutableState.value.catalog)
+        platform.writeText(CATALOG_FILE, CoreJson.encodeCatalog(catalog))
+        mutableState.update { it.copy(catalog = catalog, notice = "Выбор сохранён для следующих записей.") }
+    }
+
+    fun start() = action("Не удалось начать тестовую запись") {
+        check(recorder == null && pendingSession == null) { "Сначала завершите сохранение предыдущей записи" }
+        val metadata = requireNotNull(mutableState.value.catalog.selectedMetadata()) {
+            "Выберите машину, место и конфигурацию"
+        }
+        val sessionId = platform.newId().also(::requireSafeId)
+        val newRecorder = DemoRecorder(sessionId = sessionId, startedAtEpochMillis = platform.epochMillis(),
+            platform = RecorderPlatform.valueOf(platform.platformName), metadata = metadata,
+            scenario = mutableState.value.scenario)
+        newRecorder.advanceTo(0)
+        // Publish data before the pointer. A failed index write never reports a started recording.
+        writeSession(newRecorder.recordedSession())
+        val next = index.copy(activeSessionId = sessionId)
+        writeIndex(next)
+        index = next
+        recorder = newRecorder
+        startedMonotonicMicros = platform.monotonicMicros()
+        mutableState.update { it.copy(notice = null, error = null, readings = emptyList()) }
+        publish(newRecorder.snapshot(), newRecorder.channels)
+        runDemo(newRecorder)
+    }
+
+    private fun runDemo(owner: DemoRecorder) {
+        scope.launch {
+            var lastCheckpointMillis = 0L
+            while (true) {
+                delay(100)
+                var finished = false
+                gate.withLock {
+                    if (recorder !== owner) {
+                        finished = true
+                    } else {
+                        try {
+                            val elapsed = elapsedMillis()
+                            val snapshot = owner.advanceTo(elapsed)
+                            publish(snapshot, owner.channels)
+                            if (!snapshot.isRecording) {
+                                complete(owner.finish(elapsed))
+                                finished = true
+                            } else if (snapshot.elapsedMillis - lastCheckpointMillis >= 1_000L) {
+                                writeSession(owner.recordedSession())
+                                lastCheckpointMillis = snapshot.elapsedMillis
+                            }
+                        } catch (e: Exception) {
+                            if (e is CancellationException) throw e
+                            recorder = null
+                            pendingSession = owner.recordedSession().markInterrupted()
+                            mutableState.update { it.copy(recording = false, pendingSave = true,
+                                error = "Запись остановлена: не удалось сохранить данные. Повторите сохранение. ${detail(e)}") }
+                            finished = true
+                        }
+                    }
+                }
+                if (finished) break
+            }
+        }
+    }
+
+    fun stop() = action("Не удалось завершить запись") {
+        val owner = recorder ?: return@action
+        val elapsed = elapsedMillis()
+        owner.advanceTo(elapsed)
+        publish(owner.snapshot(), owner.channels)
+        complete(owner.finish(elapsed))
+    }
+
+    fun retrySave() = action("Не удалось сохранить запись") {
+        pendingSession?.let { complete(it) }
+    }
+
+    private suspend fun complete(session: RecordedSession) {
+        recorder = null
+        pendingSession = session
+        mutableState.update { it.copy(recording = false, pendingSave = true) }
+        writeSession(session)
+        val next = index.copy(sessionIds = (listOf(session.manifest.sessionId) + index.sessionIds).distinct(),
+            activeSessionId = null)
+        writeIndex(next)
+        index = next
+        pendingSession = null
+        mutableState.update {
+            it.copy(pendingSave = false, elapsedMillis = session.diagnostics.durationMillis,
+                history = listOf(historyItem(session)) + it.history.filterNot { h -> h.id == session.manifest.sessionId },
+                notice = "Тестовая запись сохранена. ZIP доступен на вкладке «Заезды».", error = null)
+        }
+    }
+
+    fun share(id: String) = action("Не удалось подготовить архив") {
+        check(recorder == null) { "Сначала остановите запись" }
+        val session = readSession(id)
+        val bytes = withContext(workerDispatcher) { ArchiveExporter.export(session) }
+        val outcome = platform.shareArchive("urn-test-${session.manifest.sessionId}.zip", bytes)
+        mutableState.update { it.copy(notice = outcome) }
+    }
+
+    fun dismissMessage() { mutableState.update { it.copy(error = null, notice = null) } }
+
+    private fun action(errorPrefix: String, work: suspend () -> Unit) {
+        if (mutableState.value.busy || mutableState.value.loading || !mutableState.value.storageReady) return
+        mutableState.update { it.copy(busy = true, error = null) }
+        scope.launch {
+            gate.withLock {
+                try { work() }
+                catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    mutableState.update { it.copy(error = "$errorPrefix. ${detail(e)}") }
+                } finally { mutableState.update { it.copy(busy = false) } }
+            }
+        }
+    }
+
+    private fun publish(snapshot: RecorderSnapshot, definitions: List<ChannelDefinition>) {
+        val readings = definitions.mapNotNull { channel ->
+            val sample = snapshot.latestSamples[channel.id] ?: return@mapNotNull null
+            val display = displayNumber(channel, sample.value)
+            ReadingUi(channel.label,
+                when {
+                    sample.quality != SampleQuality.VALID -> "—"
+                    sample.booleanValue != null -> if (sample.booleanValue == true) "Да" else "Нет"
+                    sample.value != null -> display.first
+                    else -> "—"
+                }, if (sample.booleanValue != null) "" else display.second,
+                sample.quality != SampleQuality.VALID)
+        }
+        mutableState.update { it.copy(recording = snapshot.isRecording, elapsedMillis = snapshot.elapsedMillis,
+            adapterConnected = snapshot.adapterConnected, sampleCount = snapshot.sampleCount, readings = readings) }
+    }
+
+    private fun historyItem(session: RecordedSession): HistoryItem {
+        val metadata = session.manifest.metadata
+        val title = if (metadata.venue.name == metadata.layout.name) metadata.venue.name
+            else "${metadata.venue.name} · ${metadata.layout.name}"
+        return HistoryItem(session.manifest.sessionId, title, metadata.vehicle.name,
+            platform.formatTimestamp(session.manifest.startedAtEpochMillis), session.diagnostics.durationMillis,
+            session.manifest.scenario, session.manifest.status == SessionStatus.INTERRUPTED, session.samples.size)
+    }
+
+    private suspend fun readSession(id: String): RecordedSession {
+        requireSafeId(id)
+        val text = requireNotNull(platform.readText(sessionFile(id))) { "Файл записи $id не найден" }
+        return CoreJson.decodeSession(text).also { require(it.manifest.sessionId == id) { "Идентификатор записи не совпадает" } }
+    }
+    private suspend fun writeSession(session: RecordedSession) {
+        val id = session.manifest.sessionId.also(::requireSafeId)
+        platform.writeText(sessionFile(id), CoreJson.encodeSession(session))
+    }
+    private suspend fun writeIndex(value: SessionIndex) = platform.writeText(INDEX_FILE, indexJson.encodeToString(value))
+    private fun elapsedMillis() = ((platform.monotonicMicros() - startedMonotonicMicros) / 1_000L).coerceAtLeast(0L)
+    fun close() { scope.cancel() }
+
+    private companion object {
+        const val CATALOG_FILE = "profiles-v1.json"
+        const val INDEX_FILE = "sessions-v1.json"
+        fun sessionFile(id: String) = "session-$id.json"
+        fun requireSafeId(id: String) { require(id.matches(Regex("[A-Za-z0-9_-]{1,100}"))) { "Недопустимый идентификатор" } }
+        fun detail(error: Exception) = error.message?.take(240) ?: "Неизвестная ошибка"
+        fun profileName(value: String): String = value.trim().also {
+            require(it.length in 1..128 && it.none { char -> char.isISOControl() }) {
+                "Введите название от 1 до 128 символов без переносов строк."
+            }
+        }
+        // Presentation only; the recorder and archive retain the declared canonical units.
+        fun displayNumber(channel: ChannelDefinition, raw: Double?): Pair<String, String> {
+            if (raw == null) return "—" to ""
+            val (value, unit) = when (channel.unit) {
+                "m/s" -> raw * 3.6 to "км/ч"
+                "m/s2" -> raw / 9.80665 to "g"
+                "rad" -> raw * 180.0 / kotlin.math.PI to "°"
+                "rad/s" -> if (channel.semanticId.startsWith("wheel."))
+                    raw * 60.0 / (2.0 * kotlin.math.PI) to "об/мин"
+                    else raw * 180.0 / kotlin.math.PI to "°/с"
+                "rpm" -> raw to "об/мин"
+                "bar" -> raw to "бар"
+                "deg" -> raw to "°"
+                else -> raw to channel.unit
+            }
+            val decimals = if (channel.semanticId in listOf("position.latitude", "position.longitude")) 6 else 2
+            return fixed(value, decimals) to unit
+        }
+        fun fixed(value: Double, decimals: Int): String {
+            val scale = if (decimals == 6) 1_000_000L else 100L
+            val scaled = kotlin.math.round(value * scale).toLong()
+            val unsigned = kotlin.math.abs(scaled)
+            val whole = unsigned / scale
+            val tail = (unsigned % scale).toString().padStart(decimals, '0').trimEnd('0')
+            val prefix = if (scaled < 0) "−" else ""
+            return prefix + whole + if (tail.isEmpty()) "" else ".$tail"
+        }
+    }
+}

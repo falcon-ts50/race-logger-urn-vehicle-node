@@ -1,0 +1,137 @@
+name: Mobile
+
+on:
+  push:
+    branches: [main, develop, 'feature/**']
+    paths: ['mobile/**', '.github/workflows/mobile.yml', 'tools/check_mobile_archive.py', 'tests/test_check_mobile_archive.py']
+  pull_request:
+    paths: ['mobile/**', '.github/workflows/mobile.yml', 'tools/check_mobile_archive.py', 'tests/test_check_mobile_archive.py']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Shared tests and Android APK
+    # Internal branches are already tested on push; PR jobs cover fork contributions.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - name: Install Android SDK packages
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" "build-tools;36.0.0"'
+      - name: Test shared core and build Android
+        run: ./gradlew :core:jvmTest :sharedUi:jvmTest :androidApp:assembleDebug --stacktrace --console=plain --no-daemon
+      - name: Validate archive fixtures independently
+        working-directory: .
+        run: python3 tools/check_mobile_archive.py mobile/core/build/fixtures/*.zip
+      - name: Prepare Android delivery
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, shutil
+          source = pathlib.Path('androidApp/build/outputs/apk/debug/androidApp-debug.apk')
+          output = pathlib.Path('build/delivery/android')
+          output.mkdir(parents=True, exist_ok=True)
+          target = output / 'race-logger-urn-mobile-0.1.0-debug.apk'
+          shutil.copyfile(source, target)
+          (output / 'checksums.sha256').write_text(hashlib.sha256(target.read_bytes()).hexdigest() + '  ' + target.name + '\n')
+          (output / 'build-info.json').write_text(json.dumps({'version': '0.1.0', 'commit': os.environ['GITHUB_SHA'], 'capture': 'synthetic-only', 'platform': 'ANDROID'}, indent=2) + '\n')
+          PY
+      - name: Upload Android APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: urn-mobile-android-${{ github.sha }}
+          path: mobile/build/delivery/android/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: urn-mobile-tests-${{ github.sha }}
+          path: |
+            mobile/core/build/reports/tests/
+            mobile/core/build/test-results/
+            mobile/sharedUi/build/reports/tests/
+            mobile/sharedUi/build/test-results/
+            mobile/core/build/fixtures/
+          if-no-files-found: warn
+          retention-days: 14
+
+  ios:
+    name: iOS device and simulator smoke builds
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - name: Verify Xcode
+        run: xcodebuild -version
+      - name: Build for physical iPhone without signing
+        run: |
+          xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp \
+            -configuration Debug -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build/ios-device \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= build
+      - name: Package unsigned device IPA
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, shutil, zipfile
+          app = pathlib.Path('build/ios-device/Build/Products/Debug-iphoneos/RaceLoggerURN.app')
+          if not app.is_dir():
+              raise SystemExit('Physical-device .app was not produced')
+          output = pathlib.Path('build/delivery/ios')
+          output.mkdir(parents=True, exist_ok=True)
+          staging = pathlib.Path('build/ipa-staging/Payload')
+          staging.mkdir(parents=True, exist_ok=True)
+          shutil.copytree(app, staging / app.name, dirs_exist_ok=True)
+          target = output / 'race-logger-urn-mobile-0.1.0-unsigned.ipa'
+          with zipfile.ZipFile(target, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+              for item in sorted(staging.rglob('*')):
+                  if item.is_file():
+                      archive.write(item, item.relative_to(staging.parent))
+          (output / 'checksums.sha256').write_text(hashlib.sha256(target.read_bytes()).hexdigest() + '  ' + target.name + '\n')
+          (output / 'build-info.json').write_text(json.dumps({'version': '0.1.0', 'commit': os.environ['GITHUB_SHA'], 'capture': 'synthetic-only', 'platform': 'IOS', 'signed': False}, indent=2) + '\n')
+          (output / 'INSTALL.txt').write_text('Unsigned physical-device development build. Sign locally before installation. This M0 build records synthetic test data only. See docs/IOS-FIRST-TEST.md and mobile/README.md.\n')
+          PY
+      - name: Upload unsigned iPhone IPA
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: urn-mobile-ios-unsigned-${{ github.sha }}
+          path: mobile/build/delivery/ios/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Compile simulator host
+        run: |
+          xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp \
+            -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/ios-simulator ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= build
