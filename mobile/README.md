@@ -1,36 +1,145 @@
 # Race Logger URN Mobile
 
-Общий мобильный регистратор на **Kotlin Multiplatform + Compose Multiplatform** для iOS и Android.
+[English](#english) · [Русский](#русский)
 
-## Телефон записывает заезд
+**EN** · Record motion on iPhone or Android, optionally include location, and save each run locally. Export a ZIP to [Race Logger URN for Windows](https://github.com/falcon-ts50/race-logger-urn). The two apps share a Kotlin Multiplatform core and a Compose Multiplatform interface.
 
-В версии **0.1.1** телефон хранит профили, управляет сессией, сохраняет промежуточные данные и экспортирует заезд в ZIP. Запись работает до 60 секунд при открытом приложении. Для первого теста подойдут стол и телефон. Машина, считыватель и microSD не нужны.
+**RU** · Записывай движение и по желанию геопозицию на iPhone или Android. Каждый заезд сохраняется на телефоне. Передай его в [Race Logger URN для Windows](https://github.com/falcon-ts50/race-logger-urn) одним ZIP. У двух приложений общее ядро на Kotlin Multiplatform и интерфейс на Compose Multiplatform.
+
+## English
+
+[First phone test](#first-phone-test) · [Build](#build) · [Test without sensors](#test-without-sensors) · [Storage](#storage)
+
+### Recording on the phone
+
+In **0.1.1**, the phone manages vehicle and track profiles, runs the recording, saves checkpoints and exports the ZIP. Each run lasts up to 60 seconds while the app is open. You can try it at a desk with just your phone. No car, reader or microSD card is required.
+
+| Equipment | Channels | What you can test now |
+|---|---|---|
+| Phone | Accelerometer, gyroscope and optional location | Native iOS and Android sensors. Testing on physical devices is pending |
+| Phone + off-the-shelf OBD adapter | Available vehicle parameters such as ECU speed and engine RPM | Simulation of two channels with a disconnect and recovery |
+| Phone + custom URN reader | Passive Classical CAN and CAN FD reception, additional channels after decoding | Extended simulation. Physical reader connectivity is still planned |
+
+### First phone test
+
+The mobile interface currently uses Russian labels. The steps below give the labels as they appear on screen.
+
+1. Create a vehicle, venue and layout. Choose **Датчики телефона** (phone sensors).
+2. Leave location off. Place the phone on a desk, tap **Начать запись** (start recording), wait a few seconds and rotate the phone. Tap **Остановить и сохранить** (stop and save). Check that the run appears in the history and survives an app restart.
+3. For a second run, you can enable location. Only this mode requests location permission. Android requires precise location. If you decline, motion recording continues. A recording without coordinates has no route.
+4. Open **Заезды** (recordings) and tap **Поделиться ZIP** (share ZIP). The archive includes profile names and may contain coordinates. Check the recipient before sharing.
+5. On a desktop build that supports mobile schema 1, use **Recording history → Import phone ZIP**. Select the original ZIP without extracting it. Desktop release 0.1.4 predates this feature.
+
+**Measurement limits.** The app requests motion samples every 50 ms. Use the timestamps to check the actual rate. Accelerometer readings include gravity. Axes and signs follow each platform's native API. Longitudinal and lateral vehicle acceleration require a separate calibration step.
+
+When the app moves to the background, it tries to finish the recording. If the OS stops the process first, the app recovers the last saved checkpoint as an interrupted run. It writes checkpoints about once a second. Longer sessions will require continuous disk writes.
+
+### Tyres in the vehicle profile
+
+Under **Профили** (profiles), select the vehicle, enter the tyre make and model and tap **Сохранить шины** (save tyres). Each vehicle keeps its own selection. Check **Шины** (tyres) before you start. If you change tyres, finish the run, update the profile and start another recording. Clear the field and save to remove the selection for future runs.
+
+Device recordings and simulations include `metadata.tyreModel` in `manifest.json` when supplied. Changing the profile leaves previous recordings intact. Older recordings without a model keep that field empty.
+
+### Project layout
+
+| Path | Contents |
+|---|---|
+| `core` | Profiles, data contract, recorder, simulated sources, JSON and ZIP export, tests |
+| `sharedUi` | Shared Compose screens, session controller and platform storage and sharing |
+| `androidApp` | Android entry point and access to a single exported ZIP |
+| `iosApp` | Xcode project and iOS entry point |
+| [`docs/ARCHIVE-FORMAT.md`](docs/ARCHIVE-FORMAT.md) | Mobile archive specification |
+
+The [multiplatform design](../docs/proposals/2026-12-17-multiplatform-telemetry.md) uses one codebase to build a separate package for each OS.
+
+### Build
+
+Versions are pinned in `gradle/libs.versions.toml` and the Gradle Wrapper. Install a **full JDK 21**. Android builds need Android SDK platform 37.1 and target devices running API 26 or later. iOS builds need macOS and a compatible Xcode.
+
+Run the shared tests and Android build from `mobile/`.
+
+```bash
+./gradlew :core:jvmTest :sharedUi:jvmTest
+./gradlew :androidApp:assembleDebug
+```
+
+On Windows, use `gradlew.bat` with the same arguments. Set the Android SDK path in the standard environment variable or in a local `local.properties` file. Keep machine-specific paths out of Git.
+
+To build for a physical iPhone, run this command from `mobile/` on macOS.
+
+```bash
+xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp \
+  -configuration Debug -sdk iphoneos -destination 'generic/platform=iOS' \
+  -derivedDataPath build/ios-device \
+  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= build
+```
+
+This produces an unsigned device build. Sign it locally before installing. Simulator packages cannot be installed on an iPhone.
+
+The [Mobile workflow](../.github/workflows/mobile.yml) runs the shared tests, validates the archives independently in Python and builds an Android APK and iOS device and simulator packages. Successful jobs publish the following artifacts.
+
+- `urn-mobile-android-<commit>` contains a debug APK, SHA-256 checksum and build information.
+- `urn-mobile-ios-unsigned-<commit>` contains an unsigned device IPA, SHA-256 checksum and build information.
+- `urn-mobile-tests-<commit>` contains test reports and synthetic archives.
+
+Check the workflow result for the commit you intend to use. Installation and sensor behaviour still need verification on a physical phone. See the [iPhone setup guide](../docs/IOS-FIRST-TEST.md) for testing without a Mac of your own.
+
+### Test without sensors
+
+Select a source marked **Тест** (test). These modes label all readings as synthetic in the history, manifest and interface. Record 35 seconds in each adapter simulation. Vehicle readings should drop out from 20 to 30 seconds while phone readings continue in the same session. The test coordinates near 0°, 0° are unrelated to the selected track.
+
+From the repository root, validate the archive structure, checksums and channels.
+
+```bash
+python3 tools/check_mobile_archive.py /path/to/urn-session.zip
+```
+
+### Storage
+
+The app keeps profiles, the history index and checkpoints in `records`. It writes shared ZIPs to `exports`.
+
+- **iOS** exposes the prototype's Documents folder through Files. Look for Race Logger URN and open `exports`. You can also share a recording from the history.
+- **Android** keeps recordings in private app storage. The system share sheet grants access only to the selected ZIP.
+
+Export recordings you want to keep before uninstalling the app. Uninstalling may remove local data. You decide when to share a recording.
+
+### Next steps
+
+Measure actual sample rates and clock behaviour on physical phones, calibrate the vehicle axes and support longer sessions with queued disk writes. Then connect a retail adapter and verify its channels one by one. The custom reader will extend this setup as described in [ADR 0003](../docs/decisions/0003-phone-recorder.md).
+
+## Русский
+
+[Первый тест](#первый-тест-на-телефоне) · [Сборка](#сборка) · [Проверка без датчиков](#проверка-без-датчиков) · [Хранение](#где-лежат-данные)
+
+### Телефон записывает заезд
+
+В версии **0.1.1** телефон хранит профили, управляет сессией, сохраняет промежуточные данные и экспортирует заезд в ZIP. Одна запись длится до 60 секунд при открытом приложении. Для первого теста подойдут стол и телефон. Машина, считыватель и microSD не нужны.
 
 | Оборудование | Каналы | Что можно проверить сейчас |
 |---|---|---|
-| Телефон | Акселерометр и гироскоп, по выбору геопозиция | В приложении есть нативные источники iOS и Android. Нужна проверка на устройствах |
+| Телефон | Акселерометр и гироскоп, по выбору геопозиция | В приложении подключены датчики iOS и Android. Нужна проверка на устройствах |
 | Телефон и серийный OBD-адаптер | Доступные параметры автомобиля, например скорость ЭБУ и обороты двигателя | Имитация двух каналов с потерей и восстановлением связи |
 | Телефон и модуль URN | Пассивный приём Classical CAN и CAN FD, дополнительные каналы после декодирования | Имитация расширенного набора. Связь с физическим модулем ещё в разработке |
 
-## Первый тест на телефоне
+### Первый тест на телефоне
 
-1. Создайте профили машины, места и конфигурации. Убедитесь, что выбран источник «Датчики телефона».
-2. Оставьте геопозицию выключенной. Положите телефон на стол, нажмите «Начать запись», через несколько секунд поверните телефон и остановите запись. Проверьте появление заезда в истории и после перезапуска.
-3. При необходимости включите геопозицию перед следующим стартом. Разрешение запрашивается только для этого режима. Для Android нужен доступ к точной геопозиции. При отказе запись движения продолжается. Если координат нет, в архиве не появится вымышленная траектория.
-4. На вкладке «Заезды» выберите «Поделиться ZIP». Архив содержит названия профилей и может включать координаты. Передавайте его только выбранному получателю.
-5. В настольной сборке с поддержкой мобильной схемы 1 откройте «История заездов» → «Импорт ZIP с телефона». Передайте ZIP без распаковки. В опубликованной настольной версии 0.1.4 этой кнопки ещё нет.
+1. Создай профили машины, места и конфигурации. Выбери источник **«Датчики телефона»**.
+2. Оставь геопозицию выключенной. Положи телефон на стол, нажми **«Начать запись»**, через несколько секунд поверни телефон и нажми **«Остановить и сохранить»**. Убедись, что заезд появился в истории и остался там после перезапуска.
+3. При необходимости включи геопозицию перед следующим стартом. Разрешение запрашивается только для этого режима. Для Android нужен доступ к точной геопозиции. При отказе запись движения продолжается. Без координат траектория не строится.
+4. На вкладке **«Заезды»** нажми **«Поделиться ZIP»**. Архив содержит названия профилей и может включать координаты. Перед отправкой проверь получателя.
+5. В настольной сборке с поддержкой мобильной схемы 1 выбери **«История заездов» → «Импорт ZIP с телефона»**. Укажи исходный ZIP без распаковки. В опубликованной настольной версии 0.1.4 этой кнопки ещё нет.
 
-**Границы измерений.** Запрашиваемый интервал движения составляет 50 мс. Фактический темп проверяется по меткам времени. Акселерометр включает гравитацию. Оси и знаки соответствуют нативному API платформы. Продольное и поперечное ускорение машины требуют отдельной калибровки. Системные источники ещё нужно проверить на физических устройствах.
+**Границы измерений.** Приложение запрашивает показания датчиков движения каждые 50 мс. Фактическую частоту можно проверить по меткам времени. Показания акселерометра включают гравитацию. Оси и знаки соответствуют нативному API платформы. Продольное и поперечное ускорение машины требуют отдельной калибровки. Системные источники ещё нужно проверить на физических устройствах.
 
 При уходе приложения в фон оно пытается завершить запись. Если ОС остановит процесс раньше, восстанавливается последняя сохранённая часть с пометкой прерывания. Приложение сохраняет контрольную точку примерно раз в секунду. Для долгих заездов ещё требуется потоковая запись на диск.
 
-## Шины в профиле автомобиля
+### Шины в профиле автомобиля
 
 В «Профилях» выбери машину, введи марку и модель шин и нажми «Сохранить шины». Для каждой машины сохраняется свой выбор. Перед стартом проверь строку «Шины». При смене модели заверши заезд, обнови профиль и начни новую запись. Пустое поле при сохранении удаляет выбор для будущих заездов.
 
-При записи с датчиков телефона и в тестовых сценариях `manifest.json` содержит `metadata.tyreModel`, если модель указана. Старые заезды и записи без модели читаются без подстановки текущего значения.
+Если указать модель шин, приложение запишет её в поле `metadata.tyreModel` файла `manifest.json`. Это работает и с датчиками телефона, и в тестовых режимах. Старые заезды и записи без модели читаются без подстановки текущего значения.
 
-## Структура
+### Структура
 
 | Каталог | Содержимое |
 |---|---|
@@ -38,24 +147,24 @@
 | `sharedUi` | Общие Compose-экраны, контроллер сессии и платформенные реализации хранения/обмена |
 | `androidApp` | Android-точка входа и разрешение доступа к конкретному экспортированному ZIP |
 | `iosApp` | Xcode-проект и минимальная iOS-точка входа |
-| `docs/ARCHIVE-FORMAT.md` | Контракт мобильного архива |
+| [`docs/ARCHIVE-FORMAT.md`](docs/ARCHIVE-FORMAT.md) | Контракт мобильного архива |
 
-Основная архитектура: [2026-12-17-multiplatform-telemetry.md](../docs/proposals/2026-12-17-multiplatform-telemetry.md). Общая кодовая база выпускает отдельные установочные пакеты для двух ОС.
+[Архитектура приложения](../docs/proposals/2026-12-17-multiplatform-telemetry.md) позволяет собирать из общей кодовой базы отдельные установочные пакеты для каждой ОС.
 
-## Сборка
+### Сборка
 
 Версии закреплены в `gradle/libs.versions.toml` и Gradle Wrapper. Нужен **полный JDK 21**, Android SDK platform 37.1 для сборки Android, а для iOS — macOS с совместимым Xcode. Android-прототип рассчитан на API 26 и выше.
 
-Из каталога `mobile`:
+Запусти общие тесты и сборку Android из каталога `mobile/`.
 
 ```bash
 ./gradlew :core:jvmTest :sharedUi:jvmTest
 ./gradlew :androidApp:assembleDebug
 ```
 
-На Windows используются те же аргументы с `gradlew.bat`. Путь к Android SDK задаётся стандартной переменной окружения либо локальным `local.properties`; локальные пути в Git не коммитятся.
+На Windows используй `gradlew.bat` с теми же аргументами. Задай путь к Android SDK в переменной окружения или в локальном файле `local.properties`. Пути своей машины не добавляй в Git.
 
-На macOS:
+Для сборки под физический iPhone выполни эту команду из каталога `mobile/` на macOS.
 
 ```bash
 xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp \
@@ -66,19 +175,19 @@ xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp \
 
 Это сборка приложения для физического устройства без подписи. Симуляторный пакет не устанавливается на iPhone. Подпись и установка — отдельный этап.
 
-Workflow [Mobile](../.github/workflows/mobile.yml) запускает общие проверки, независимую проверку ZIP средствами Python, сборку Android APK и сборки iOS для телефона и симулятора. При успешном завершении публикуются артефакты:
+Процесс [Mobile](../.github/workflows/mobile.yml) запускает общие проверки, независимую проверку ZIP средствами Python, сборку Android APK и сборки iOS для телефона и симулятора. После успешной сборки доступны три архива.
 
-- `urn-mobile-android-<commit>`: debug APK, SHA-256 и сведения о сборке;
-- `urn-mobile-ios-unsigned-<commit>`: неподписанный device IPA, SHA-256 и сведения о сборке;
-- `urn-mobile-tests-<commit>`: отчёты и синтетические архивы.
+- `urn-mobile-android-<commit>` содержит отладочный APK, контрольную сумму SHA-256 и сведения о сборке.
+- `urn-mobile-ios-unsigned-<commit>` содержит неподписанный IPA для iPhone, контрольную сумму SHA-256 и сведения о сборке.
+- `urn-mobile-tests-<commit>` содержит отчёты и синтетические архивы.
 
-Наличие исходников workflow не означает, что все сборки прошли. Проверяйте результат запуска для конкретного commit. Даже успешная сборка не подтверждает установку и поведение на реальном телефоне.
+Проверь результат сборки для нужного коммита. Установку и работу датчиков нужно отдельно проверить на реальном телефоне.
 
 Инструкции для iPhone без собственного Mac находятся в [IOS-FIRST-TEST.md](../docs/IOS-FIRST-TEST.md).
 
-## Проверка без датчиков
+### Проверка без датчиков
 
-Выберите варианты «Тест» в списке источников. Все показания в них синтетические и отмечены в истории, манифесте и интерфейсе. При проверке двух адаптеров запишите по 35 секунд. От 20 до 30 секунд автомобильные данные должны пропасть, а телефонные продолжиться в том же заезде. Тестовые координаты возле 0°, 0° не соответствуют выбранной трассе.
+Выбери режим с пометкой **«Тест»** в списке источников. В нём все показания синтетические. Это отмечено в истории, манифесте и интерфейсе. В каждом из двух режимов с адаптером запиши по 35 секунд. С 20-й до 30-й секунды показания автомобиля должны исчезнуть. Датчики телефона продолжат запись в том же заезде. Тестовые координаты возле 0°, 0° не соответствуют выбранной трассе.
 
 Проверить структуру, контрольные суммы и каналы можно из корня репозитория.
 
@@ -86,15 +195,15 @@ Workflow [Mobile](../.github/workflows/mobile.yml) запускает общие
 python3 tools/check_mobile_archive.py /path/to/urn-session.zip
 ```
 
-## Где лежат данные
+### Где лежат данные
 
 Профили, индекс истории и контрольные сохранения сессий находятся в каталоге `records` внутри данных приложения. Готовые ZIP сохраняются в `exports` при передаче.
 
-- **iOS:** для этого прототипа содержимое Documents открыто через приложение «Файлы»; найдите Race Logger URN и каталог `exports`. Передача также доступна из истории.
-- **Android:** записи находятся в закрытом каталоге приложения. Кнопка передачи открывает системный выбор получателя/сохранения и предоставляет доступ только к выбранному ZIP.
+- В **iOS** содержимое Documents открыто через приложение «Файлы». Найди Race Logger URN и каталог `exports`. Передача также доступна из истории.
+- В **Android** записи находятся в закрытом каталоге приложения. При передаче система предложит выбрать получателя или место сохранения и предоставит доступ только к выбранному ZIP.
 
-Удаление приложения может удалить локальные записи. Нужные ZIP следует экспортировать заранее. Пересылка выполняется только по выбору пользователя.
+При удалении приложения можно потерять локальные записи. Экспортируй нужные ZIP заранее. Ты сам выбираешь, когда и кому отправить файл.
 
-## Следующий этап
+### Следующий этап
 
 Проверить реальные частоты и временные шкалы на устройствах, откалибровать оси автомобиля и перейти к длительной записи с дисковой очередью. Затем подключить серийный адаптер и проверить каждый канал. Собственный модуль расширяет набор источников по [ADR 0003](../docs/decisions/0003-phone-recorder.md).
