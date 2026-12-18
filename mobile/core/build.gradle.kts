@@ -35,3 +35,8 @@ kotlin {
         }
     }
 }
+
+// ArchiveInteropTest writes the ZIPs used by the independent validator and the README examples.
+tasks.named("jvmTest") {
+    outputs.dir(layout.buildDirectory.dir("fixtures"))
+}
