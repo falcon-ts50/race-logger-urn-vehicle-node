@@ -38,6 +38,7 @@ data class HistoryItem(
     val scenario: DemoScenario?,
     val interrupted: Boolean,
     val sampleCount: Int,
+    val tyreModel: String? = null,
 )
 
 data class AppState(
@@ -132,6 +133,13 @@ class AppController(
         val layout = LayoutProfile(platform.newId(), venueId, profileName(name))
         catalog.copy(layouts = catalog.layouts + layout,
             lastLayoutByVenue = catalog.lastLayoutByVenue + (venueId to layout.id))
+    }
+
+    fun saveTyreModel(vehicleId: String, value: String) = changeCatalog { catalog ->
+        require(vehicleId == catalog.selectedVehicleId) { "Выбран другой автомобиль" }
+        val models = if (value.isBlank()) catalog.tyreModelByVehicle - vehicleId
+            else catalog.tyreModelByVehicle + (vehicleId to profileName(value))
+        catalog.copy(tyreModelByVehicle = models)
     }
 
     fun selectVehicle(id: String) = changeCatalog { catalog ->
@@ -294,7 +302,7 @@ class AppController(
             else "${metadata.venue.name} · ${metadata.layout.name}"
         return HistoryItem(session.manifest.sessionId, title, metadata.vehicle.name,
             platform.formatTimestamp(session.manifest.startedAtEpochMillis), session.diagnostics.durationMillis,
-            session.manifest.scenario, session.manifest.status == SessionStatus.INTERRUPTED, session.samples.size)
+            session.manifest.scenario, session.manifest.status == SessionStatus.INTERRUPTED, session.samples.size, metadata.tyreModel)
     }
 
     private suspend fun readSession(id: String): RecordedSession {

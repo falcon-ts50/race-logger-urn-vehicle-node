@@ -46,6 +46,20 @@ class CoreTest {
     }
 
     @Test
+    fun tyreModelIsASnapshotInEveryArchive() {
+        for (scenario in DemoScenario.entries) {
+            val original = testMetadata().copy(tyreModel = "Pilot Sport 5")
+            val session = DemoRecorder("tyres", 10, RecorderPlatform.ANDROID, original, scenario).finish(300)
+            val restored = CoreJson.decodeSession(CoreJson.encodeSession(session))
+            val json = ArchiveExporter.entries(restored).getValue("manifest.json").decodeToString()
+            val manifest = CoreJson.format.decodeFromString<SessionManifest>(json)
+            assertEquals("Pilot Sport 5", manifest.metadata.tyreModel)
+        }
+        assertNull(CoreJson.decodeCatalog("{}").selectedMetadata())
+        assertFailsWith<IllegalArgumentException> { testMetadata().copy(tyreModel = "a\nb") }
+    }
+
+    @Test
     fun metadataSnapshotSurvivesProfileEdits() {
         val original = testMetadata()
         val recorder = DemoRecorder("snapshot-test", 10, RecorderPlatform.ANDROID, original, DemoScenario.PHONE_ONLY)
