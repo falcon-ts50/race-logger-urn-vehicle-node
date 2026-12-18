@@ -308,6 +308,7 @@ class AppControllerTest {
             sink.locationUnavailable()
             sink.acceleration(9_099_000, 1.0, 2.0, 3.0)
             sink.position(1L, 10.0, 11.0, 5.0, 1.0)
+            sink.position(9_050_000, 10.0, 11.0, 5.0, 1.0) // delayed fix predating the outage
             platform.micros += 100_000L
             sink.position(9_199_000, 10.0, 11.0, 5.0, -1.0)
             sink.position(9_199_000, 10.0, 11.0, 5.0, 1.0)
@@ -315,7 +316,12 @@ class AppControllerTest {
             val id = app.state.value.history.single().id
             val session = CoreJson.decodeSession(platform.files.getValue("session-$id.json"))
             assertEquals(6, session.samples.size)
-            assertEquals(199_000L, session.samples.first { it.channelId == "position.latitude" }.timeUs)
+            val fix = session.samples.first { it.channelId == "position.latitude" }
+            assertEquals(199_000L, fix.timeUs)
+            assertEquals(200_000L, fix.receivedTimeUs)
+            assertEquals(fix.timeUs, session.events.single {
+                it.sourceId == "location" && it.state == AcquisitionState.RECEIVING
+            }.timeUs)
             assertTrue(session.samples.none { it.channelId == "position.speed" })
             assertTrue(session.events.any { it.state == AcquisitionState.DISCONNECTED })
             app.start(); runCurrent()

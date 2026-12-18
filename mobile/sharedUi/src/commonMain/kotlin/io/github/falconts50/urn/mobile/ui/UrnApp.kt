@@ -207,7 +207,7 @@ private fun ProfilesScreen(state: AppState, controller: AppController) {
     val enabled = state.storageReady && !state.recording && !state.busy && !state.pendingSave
     SectionTitle("Мои профили", "У места может быть несколько конфигураций. Последний выбор запоминается отдельно для каждого места.")
     Panel { ProfileSelection(state, controller) }
-    ProfileEditor("Добавить машину", "Название машины", "Например, Трековая машина", vehicleName,
+    ProfileEditor("Добавить машину", "Название машины", "Например: Audi A5", vehicleName,
         enabled, { vehicleName = it }, { controller.addVehicle(vehicleName) })
     ProfileEditor("Добавить место", "Название автодрома или маршрута", "Например: Игора Драйв", venueName,
         enabled, { venueName = it }, { controller.addVenue(venueName) })
@@ -216,7 +216,7 @@ private fun ProfilesScreen(state: AppState, controller: AppController) {
         enabled && selectedVenue != null, { layoutName = it }, { controller.addLayout(layoutName) },
         helper = selectedVenue?.let { "Для места: ${it.name}" } ?: "Сначала создайте или выберите место.")
     Text("Названия попадут в архив заезда и сохранятся при передаче другому человеку. " +
-        "В этой сборке место выбирается вручную; определение по координатам появится с подключением геолокации.",
+        "Место выбирается вручную. Если включить геопозицию перед записью, архив может содержать координаты.",
         color = Muted, style = MaterialTheme.typography.bodySmall)
 }
 

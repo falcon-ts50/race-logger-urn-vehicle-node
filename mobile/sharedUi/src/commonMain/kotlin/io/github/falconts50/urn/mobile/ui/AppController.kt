@@ -33,11 +33,11 @@ data class HistoryItem(
     val id: String,
     val title: String,
     val car: String,
+    val testFixture: Boolean,
     val timestamp: String,
     val durationMillis: Long,
     val scenario: DemoScenario?,
     val interrupted: Boolean,
-    val testFixture: Boolean,
     val sampleCount: Int,
 )
 
@@ -331,9 +331,9 @@ class AppController(
         val metadata = session.manifest.metadata
         val title = if (metadata.venue.name == metadata.layout.name) metadata.venue.name
             else "${metadata.venue.name} · ${metadata.layout.name}"
-        return HistoryItem(session.manifest.sessionId, title, metadata.vehicle.name,
+        return HistoryItem(session.manifest.sessionId, title, metadata.vehicle.name, session.manifest.testFixture,
             platform.formatTimestamp(session.manifest.startedAtEpochMillis), session.diagnostics.durationMillis,
-            session.manifest.scenario, session.manifest.status == SessionStatus.INTERRUPTED, session.manifest.testFixture, session.samples.size)
+            session.manifest.scenario, session.manifest.status == SessionStatus.INTERRUPTED, session.samples.size)
     }
 
     private suspend fun readSession(id: String): RecordedSession {

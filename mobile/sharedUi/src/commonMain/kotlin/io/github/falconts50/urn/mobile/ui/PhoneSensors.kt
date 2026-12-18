@@ -78,7 +78,7 @@ internal class PhoneCapture(
         null, sources, testFixture = false, clockId = monotonic), channels)
     private val last = mutableMapOf<String, Long>()
     private val connected = mutableSetOf<String>()
-    private var locationFailed = false
+    private var locationLostAtUs: Long? = null
 
     private fun append(source: String, key: String, rawUs: Long, receipt: Long, values: Map<String, Double>) {
         val origin = if (source == "location" && platform == RecorderPlatform.IOS) epochMillis * 1000 else startUs
@@ -87,10 +87,13 @@ internal class PhoneCapture(
         val received = receipt - startUs
         // Discard cached pre-start fixes, late duplicate callbacks and clock jumps. Never invent catch-up ticks.
         if (t <= (last[key] ?: -1L) || t > received || t > 60_000_000L) return
+        // A delayed fix from before a loss must not reopen that source.
+        if (source == "location" && t < (locationLostAtUs ?: 0L)) return
         last[key] = t
         val elapsed = (received + 999) / 1000
         if (connected.add(source)) {
-            recorder.recordEvent(RecordingEvent(received, "SOURCE_STATE", source, AcquisitionState.RECEIVING), elapsed)
+            // State and samples share the observation timeline. Receipt can be later than the first fix.
+            recorder.recordEvent(RecordingEvent(t, "SOURCE_STATE", source, AcquisitionState.RECEIVING), elapsed)
         }
         recorder.appendSamples(values.map { (id, value) ->
             TelemetrySample(id, source, t, value, sourceTimeUs = rawUs, receivedTimeUs = received,
@@ -111,14 +114,14 @@ internal class PhoneCapture(
             put("position.horizontalAccuracy", accuracy)
             if (speed.isFinite() && speed >= 0) put("position.speed", speed)
         })
-        if ("location" in connected) locationFailed = false
+        if ("location" in connected) locationLostAtUs = null
     }
 
     fun locationUnavailable(receipt: Long) {
-        if (!withLocation || locationFailed) return
-        locationFailed = true
+        if (!withLocation || locationLostAtUs != null) return
         connected.remove("location")
         val t = (receipt - startUs).coerceAtLeast(0)
+        locationLostAtUs = t
         recorder.recordEvent(RecordingEvent(t, "SOURCE_STATE", "location", AcquisitionState.DISCONNECTED), (t + 999) / 1000)
     }
 
