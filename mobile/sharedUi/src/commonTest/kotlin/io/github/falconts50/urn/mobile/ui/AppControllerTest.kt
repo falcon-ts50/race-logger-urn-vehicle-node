@@ -17,7 +17,13 @@ class AppControllerTest {
         try {
             runCurrent()
             seed(controller)
+            val carId = controller.state.value.catalog.selectedVehicleId!!
+            controller.saveTyreModel(carId, "  Pilot Sport 5  "); runCurrent()
             val first = controller.state.value.catalog.selectedMetadata()!!
+            assertEquals("Pilot Sport 5", first.tyreModel)
+            controller.addVehicle("Other car"); runCurrent()
+            assertNull(controller.state.value.catalog.selectedMetadata()!!.tyreModel)
+            controller.selectVehicle(carId); runCurrent()
             controller.addVenue("Второй автодром"); runCurrent()
             controller.addLayout("Короткая"); runCurrent()
             controller.selectVenue(first.venue.id); runCurrent()
