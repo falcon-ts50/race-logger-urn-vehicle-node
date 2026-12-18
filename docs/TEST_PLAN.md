@@ -34,7 +34,9 @@ Also run `python tools/check_stream.py samples/demo-canfd.urnlog` after the CAN 
 - [ ] Single-axis rotations agree with sensor orientation.
 - [ ] Ten-minute acquisition detects overflows, rate jitter and temperature drift.
 
-## T4 — microSD continuity
+## T4 — optional microSD backup continuity
+
+- [ ] Verify the phone can start, stop and export without a reader or SD card. An absent card must not prevent ordinary transport.
 
 - [ ] 30-minute recording with expected sequence and source timestamps.
 - [ ] Controlled power interruption: detect incomplete final record; retain earlier valid frames.

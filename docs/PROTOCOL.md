@@ -59,6 +59,6 @@ The synthetic `F` example describes a 29-bit CAN FD frame, BRS=1, ESI=0, raw DLC
 
 - Source timestamps are taken at acquisition (prefer hardware receive timestamps when reliable); Bluetooth transport latency must not overwrite them.
 - Different capture epochs, time-base discontinuities, missing GNSS fixes and dropped frames must be detectable.
-- With CAN FD traffic, Bluetooth Classic SPP is best-effort; microSD capture remains authoritative.
+- The phone owns the session. Bluetooth Classic SPP is for bench diagnostics. Optional microSD storage can back up raw frames independently of the phone transport. See [ADR 0003](decisions/0003-phone-recorder.md).
 - The physical interface/source must be recorded in session metadata if more than one CAN bus exists.
 - CRC/framing and binary records may be introduced by a future version, with explicit migration. Do not silently reinterpret URN1 records.

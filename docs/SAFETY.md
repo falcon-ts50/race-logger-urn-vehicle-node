@@ -26,7 +26,7 @@
 - [ ] Original ESP32 TWAI isolated from CAN FD bus; no CAN FD frames delivered to Classic-only interface.
 - [ ] Exact FD module wiring and 3,3-V/5-V logic compatibility validated.
 - [ ] Isolated laboratory bus tests show no induced message errors or unwanted ACKs.
-- [ ] Local SD logging survives power interruptions without silent corruption.
+- [ ] Reader operation without a card is verified. If an SD backup is fitted, logging survives power interruptions without silent corruption.
 - [ ] Device disconnect/low-voltage behavior checked.
 - [ ] Actual vehicle network information and Gateway limitations documented.
 - [ ] Separate authorization for stationary vehicle experiment recorded.

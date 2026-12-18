@@ -1,18 +1,16 @@
-# Integration contract: Vehicle Node -> Race Logger URN
+# Phone to desktop integration
 
-Independent repositories and release cycles. The Node produces source observations; the Java application owns import, processing, lap segmentation and visualization.
+The iOS or Android app owns the session. It saves snapshots of the vehicle, venue and layout, a source catalogue, typed observations, events and diagnostics. Users share the original [schema 1 mobile ZIP](../mobile/docs/ARCHIVE-FORMAT.md) after stopping or recovering the session.
 
-## Logical pipeline
+## Desktop workflow
 
-```text
-VehicleNodeSource (MCU monotonic timestamps)
-  -> immutable raw URN1 source log
-  -> strict streaming validation (schema, limits, epoch/sequence)
-  -> per-channel GNSS / IMU / CAN timelines
-  -> clock alignment + quality flags
-  -> derived distance, velocity, G-G, turns/laps
-  -> existing Race Logger URN analysis views
-```
+1. Select the ZIP in **Recording history → Import phone ZIP** in a build containing [desktop PR 50](https://github.com/falcon-ts50/race-logger-urn/pull/50). The desktop application remains bound to loopback.
+2. The importer validates the archive, preserves the ZIP in its mobile library and marks synthetic and interrupted sessions. Reimporting an identical ZIP is idempotent. A different archive with the same session ID cannot replace the original.
+3. Select a channel and scrub time. The desktop preserves missing observations, independent channel rates and real units. Route plots require valid paired WGS84 observations. Native phone acceleration includes gravity.
+
+## Reader expansion
+
+A retail diagnostic adapter and the custom passive CAN reader are optional sources. Both feed a phone session. The desktop consumes decoded channels through the same archive contract. The draft URN1 protocol below belongs to the custom reader. Raw CAN frames have no schema 1 mobile payload yet. Adding raw frames will require an explicitly versioned extension.
 
 ## Design requirements
 
@@ -21,7 +19,7 @@ VehicleNodeSource (MCU monotonic timestamps)
 - Distinguish acquisition time, GNSS satellite time, and host reception time.
 - Treat zero-speed GNSS and no-fix as separate states.
 - Do not extrapolate position across a large acquisition gap without visibly marking uncertainty.
-- The import should be offline-first from microSD; Bluetooth SPP on Windows can be a COM-port stream and on Linux RFCOMM. CAN FD bursts may exceed live Bluetooth throughput: retain overflow counters; never conflate SD continuity with successful BT delivery.
+- The phone stores the primary session. A microSD backup can preserve raw frames during transport loss. Record separate source, transport and writer loss counters. Never merge a backup into a phone session without confirmed identity and clock alignment.
 - Backward compatibility: `C` is the established Classical CAN-only URN1 format. `F` denotes FDF=1 and records IDE, BRS, ESI, *raw* DLC 0–15, and payload 0–64 bytes (see [PROTOCOL.md](PROTOCOL.md)). Old parsers must explicitly upgrade before consuming `F`.
 - Preserve both hardware packet timestamps and host arrival times, and tag frames with their physical CAN interface to avoid mixing separate buses in analysis.
 - Java modules should be decoupled from UI and simulator-specific capture sources; adapt into a normalized event stream.
