@@ -88,10 +88,10 @@ Check the workflow result for the commit you intend to use. Installation and sen
 
 Select a source marked **Тест** (test). These modes label all readings as synthetic in the history, manifest and interface. Record 35 seconds in each adapter simulation. Vehicle readings should drop out from 20 to 30 seconds while phone readings continue in the same session. The test coordinates near 0°, 0° are unrelated to the selected track.
 
-From the repository root, validate the archive structure, checksums and channels.
+The shared tests above generate `phone.zip`, `partial.zip` and `extended.zip` in `mobile/core/build/fixtures/`. You can import each file directly into the desktop app. From the repository root, validate the archive structure, checksums and channels.
 
 ```bash
-python3 tools/check_mobile_archive.py /path/to/urn-session.zip
+python3 tools/check_mobile_archive.py mobile/core/build/fixtures/*.zip
 ```
 
 ### Storage
@@ -189,10 +189,10 @@ xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp \
 
 Выбери режим с пометкой **«Тест»** в списке источников. В нём все показания синтетические. Это отмечено в истории, манифесте и интерфейсе. В каждом из двух режимов с адаптером запиши по 35 секунд. С 20-й до 30-й секунды показания автомобиля должны исчезнуть. Датчики телефона продолжат запись в том же заезде. Тестовые координаты возле 0°, 0° не соответствуют выбранной трассе.
 
-Проверить структуру, контрольные суммы и каналы можно из корня репозитория.
+После запуска общих тестов в `mobile/core/build/fixtures/` появятся `phone.zip`, `partial.zip` и `extended.zip`. Каждый архив можно сразу импортировать в настольное приложение. Для проверки структуры архивов, контрольных сумм и каналов выполни команду из корня репозитория.
 
 ```bash
-python3 tools/check_mobile_archive.py /path/to/urn-session.zip
+python3 tools/check_mobile_archive.py mobile/core/build/fixtures/*.zip
 ```
 
 ### Где лежат данные
