@@ -42,4 +42,4 @@ The project is separated from [Race Logger URN](https://github.com/falcon-ts50/r
 - [ ] Preserve missing signals, jumps and resets explicitly.
 - [ ] Offline comparison against reproducible fixtures, then hardware captures.
 
-**Not MVP:** active UDS, coding or adaptations; real-time transmission onto vehicle CAN; claiming direct ABS/DL382 data visibility via OBD; live driver-facing dashboards.
+**Outside the MVP** are active UDS requests, coding or adaptations, real-time transmission onto vehicle CAN, guaranteed access to ABS or transmission data via OBD, and live driver-facing dashboards.

@@ -53,7 +53,7 @@ URN1,C,1,1000000,123,0,0,2,1234
 URN1,F,2,1000500,18DAF110,1,1,0,9,00112233445566778899AABB
 ```
 
-The `F` example describes a 29-bit CAN FD frame, BRS=1, ESI=0, raw DLC=9, **12 bytes**. It is not a trace from Audi.
+The synthetic `F` example describes a 29-bit CAN FD frame, BRS=1, ESI=0, raw DLC=9, **12 bytes**.
 
 ## Design constraints
 

@@ -4,7 +4,7 @@
 
 ## Non-negotiable boundaries
 
-1. M0/M1 operate on a bench from a safe, regulated USB power source. **Do not connect unfinished electronics to the Audi OBD port**.
+1. M0/M1 operate on a bench from a safe, regulated USB power source. **Do not connect unfinished electronics to any vehicle's OBD port**.
 2. The T-CAN485 board's specified input range must not be interpreted as tolerance for automotive load dumps or unsuppressed 12-V electrical transients. Before in-car use, select and bench-test a protected automotive DC/DC stage with fuse, reverse-polarity and transient protections.
 3. For CAN FD, enforce **MCP2518FD Listen Only** (no transmissions, no ACK), verify its operation mode through SPI and additionally assert **ATA6560 hardware Silent mode (NSIL)** if the purchased board exposes the line. Disable all transmit APIs; prove both properties with a separate laboratory CAN FD bus.
    **The onboard ESP32 TWAI is Classical CAN-only and must not be connected to the CAN FD bus**: it may interpret FD frames as protocol errors. An ESP32 sketch that merely does not call transmit is not enough.
@@ -16,7 +16,7 @@
 9. Handle recorded tracks, coordinates and chassis-specific data as potentially sensitive: no automatic public uploads and no committing real driving logs to Git.
 10. Implement visible error/drop counters, startup self-checks, watchdog, safe shutdown and SD write failure reporting.
 11. Confirm **5-V ATA6560 and 3,3-V MCP2518FD/ESP32** interoperability with the actual board schematic: never connect a 5-V digital output directly to an ESP32 GPIO. Confirm regulator polarity and separate supply rails; do not assume SPI CAN FD modules are all wired alike.
-12. Test bus rates against the **transceiver's 5-Mbit/s CAN FD rating**, not merely the MCP2518FD controller's 8-Mbit/s maximum. Do not use unidentified CAN wiring or guess the Audi's internal bus rates.
+12. Test bus rates against the **transceiver's 5-Mbit/s CAN FD rating**, not merely the MCP2518FD controller's 8-Mbit/s maximum. Do not use unidentified CAN wiring or guess the vehicle's internal bus rates.
 
 ## Release gate before vehicle connection
 
