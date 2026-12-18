@@ -154,7 +154,7 @@ class AppControllerTest {
         val controller = AppController(platform, StandardTestDispatcher(testScheduler))
         try {
             runCurrent(); seed(controller)
-            controller.selectScenario(DemoScenario.PARTIAL_ADAPTER)
+            controller.selectInput(DemoScenario.PARTIAL_ADAPTER)
             controller.start(); runCurrent()
             platform.micros = 21_000_000L
             advanceTimeBy(100L); runCurrent()
@@ -235,13 +235,126 @@ class AppControllerTest {
     }
 
     private fun TestScope.seed(controller: AppController) {
-        controller.addVehicle("Audi A5"); runCurrent()
+        controller.addVehicle("Трековая машина"); runCurrent()
         controller.addVenue("Игора Драйв"); runCurrent()
         controller.addLayout("Основная трасса"); runCurrent()
         assertNotNull(controller.state.value.catalog.selectedMetadata())
     }
 
-    private class MemoryPlatform : AppPlatform {
+    @Test
+    fun phoneOwnsRealSessionAndRetainsItAcrossRestartWithoutAnAdapter() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val device = FakeSensors()
+        val platform = MemoryPlatform(device)
+        val worker = StandardTestDispatcher(testScheduler)
+        var app = AppController(platform, worker)
+        try {
+            runCurrent(); seed(app)
+            assertTrue(app.state.value.device)
+            app.start(); runCurrent()
+            assertFalse(device.location)
+            val sink = assertNotNull(device.sink)
+            platform.micros = 102_501
+            sink.acceleration(100_000, 1.0, 0.0, 9.81)
+            sink.rotation(101_000, 0.0, 0.2, 0.4)
+            sink.position(90_000, 1.0, 2.0, 4.0, -1.0)
+            platform.micros = 1_100_000
+            advanceTimeBy(110); runCurrent()
+            assertEquals(6, app.state.value.sampleCount)
+            sink.background(); runCurrent()
+            assertNull(device.sink)
+            val item = app.state.value.history.single()
+            assertFalse(item.testFixture)
+            assertFalse(item.interrupted)
+            val session = CoreJson.decodeSession(platform.files.getValue("session-${item.id}.json"))
+            assertNull(session.manifest.scenario)
+            assertFalse(session.manifest.testFixture)
+            assertTrue(session.manifest.sources.none { it.testFixture })
+            assertEquals(102_501L, session.samples.first().receivedTimeUs)
+            assertEquals(100_000L, session.samples.first().timeUs)
+            val entries = ArchiveExporter.entries(session)
+            assertFalse(entries.containsKey("vehicle.csv"))
+            assertFalse(session.channels.any { it.stream == StreamKind.LOCATION })
+            assertTrue(entries.getValue("README.txt").decodeToString().startsWith("Device capture:"))
+            app.close()
+            app = AppController(platform, worker); runCurrent()
+            assertEquals(item, app.state.value.history.single())
+            app.share(item.id); runCurrent()
+            assertNotNull(platform.lastArchive)
+            app.selectInput(DemoScenario.EXTENDED_ADAPTER)
+            app.start(); runCurrent()
+            assertNull(device.sink)
+            sink.acceleration(1_100_000, 10.0, 10.0, 10.0)
+            app.stop(); runCurrent()
+            assertTrue(app.state.value.history.first().testFixture)
+            assertEquals(2, app.state.value.history.size)
+        } finally { app.close(); Dispatchers.resetMain() }
+    }
+
+    @Test
+    fun optionalLocationDoesNotStopMotionOrPersistConsent() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val sensors = FakeSensors()
+        val platform = MemoryPlatform(sensors)
+        val app = AppController(platform, StandardTestDispatcher(testScheduler))
+        try {
+            runCurrent(); seed(app)
+            app.includeLocation(true)
+            platform.micros = 9_000_000L
+            app.start(); runCurrent()
+            assertTrue(sensors.location)
+            val sink = assertNotNull(sensors.sink)
+            platform.micros += 100_000L
+            sink.locationUnavailable()
+            sink.acceleration(9_099_000, 1.0, 2.0, 3.0)
+            sink.position(1L, 10.0, 11.0, 5.0, 1.0)
+            platform.micros += 100_000L
+            sink.position(9_199_000, 10.0, 11.0, 5.0, -1.0)
+            sink.position(9_199_000, 10.0, 11.0, 5.0, 1.0)
+            app.stop(); runCurrent()
+            val id = app.state.value.history.single().id
+            val session = CoreJson.decodeSession(platform.files.getValue("session-$id.json"))
+            assertEquals(6, session.samples.size)
+            assertEquals(199_000L, session.samples.first { it.channelId == "position.latitude" }.timeUs)
+            assertTrue(session.samples.none { it.channelId == "position.speed" })
+            assertTrue(session.events.any { it.state == AcquisitionState.DISCONNECTED })
+            app.start(); runCurrent()
+            assertFalse(sensors.location)
+        } finally { app.close(); Dispatchers.resetMain() }
+    }
+
+    @Test
+    fun iosLocationHasSeparateEpochClockAndMotionKeepsItsOwnTime() {
+        val epoch = 1_797_508_800_000L
+        val venue = VenueProfile("venue", "Venue")
+        val metadata = SessionMetadata(VehicleProfile("car", "Car"), venue, LayoutProfile("layout", venue.id, "Layout"))
+        val capture = PhoneCapture("id", epoch, 55_000_000, RecorderPlatform.IOS, metadata, true)
+        capture.location(epoch * 1000 - 200, 55_010_000, 5.0, 10.0, 4.0, 2.0)
+        capture.vector("gyroscope", 55_012_345, 55_020_000, 0.1, 0.2, 0.3)
+        capture.location(epoch * 1000 + 30_000, 55_035_000, 5.0, 10.0, 4.0, 2.0)
+        val result = capture.finish(50)
+        result.validate()
+        assertEquals(7, result.samples.size)
+        assertEquals("system-uptime", result.samples.first().clockId)
+        assertEquals(12_345L, result.samples.first().timeUs)
+        assertEquals("unix-epoch", result.samples.last().clockId)
+        assertEquals(epoch * 1000 + 30_000, result.samples.last().sourceTimeUs)
+        assertEquals(30_000L, result.samples.last().timeUs)
+        assertEquals(35_000L, result.samples.last().receivedTimeUs)
+    }
+
+    private class FakeSensors : PhoneSensors {
+        var sink: PhoneSink? = null
+        var location = false
+        override fun start(location: Boolean, sink: PhoneSink): Boolean {
+            this.location = location
+            this.sink = sink
+            return true
+        }
+        override fun stop() { sink = null }
+    }
+
+    private class MemoryPlatform(override val sensors: PhoneSensors? = null) : AppPlatform {
         override val platformName = "ANDROID"
         val files = mutableMapOf<String, String>()
         var failWrites: (String) -> Boolean = { false }

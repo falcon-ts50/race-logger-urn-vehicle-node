@@ -22,6 +22,10 @@
     <string>$(CURRENT_PROJECT_VERSION)</string>
     <key>LSRequiresIPhoneOS</key>
     <true/>
+    <key>NSMotionUsageDescription</key>
+    <string>Для записи ускорений и угловой скорости телефона во время заезда.</string>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>Для записи траектории и скорости в выбранном заезде. Координаты попадут в экспортируемый ZIP.</string>
     <key>UIFileSharingEnabled</key>
     <true/>
     <key>LSSupportsOpeningDocumentsInPlace</key>

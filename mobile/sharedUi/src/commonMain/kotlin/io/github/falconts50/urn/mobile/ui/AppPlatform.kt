@@ -4,6 +4,7 @@ package io.github.falconts50.urn.mobile.ui
 interface AppPlatform {
     /** Must be IOS or ANDROID; used in the portable capture manifest. */
     val platformName: String
+    val sensors: PhoneSensors? get() = null
     fun newId(): String
     fun epochMillis(): Long
     fun monotonicMicros(): Long

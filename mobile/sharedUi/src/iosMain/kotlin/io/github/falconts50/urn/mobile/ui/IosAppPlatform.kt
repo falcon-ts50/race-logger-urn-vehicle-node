@@ -29,7 +29,7 @@ import platform.UIKit.UIViewController
 import platform.UIKit.popoverPresentationController
 import platform.posix.memcpy
 
-class IosAppPlatform(private val presenter: () -> UIViewController?) : AppPlatform {
+class IosAppPlatform(override val sensors: PhoneSensors, private val presenter: () -> UIViewController?) : AppPlatform {
     override val platformName: String = "IOS"
     private val storageMutex = Mutex()
     private val documents: String =

@@ -38,7 +38,7 @@ fun UrnApp(platform: AppPlatform) {
     )) {
         Scaffold(
             containerColor = Background,
-            topBar = { BrandHeader() },
+            topBar = { BrandHeader(state.device) },
             bottomBar = {
                 Column(Modifier.fillMaxWidth().background(Surface)) {
                     if (screen == Screen.RECORD && !state.loading) {
@@ -74,7 +74,7 @@ fun UrnApp(platform: AppPlatform) {
                             Screen.PROFILES -> ProfilesScreen(state, controller)
                             Screen.HISTORY -> HistoryScreen(state, controller)
                         }
-                        Text("Версия 0.1.0-m0 · ${platform.platformName}",
+                        Text("Версия 0.1.1 · ${platform.platformName}",
                             style = MaterialTheme.typography.labelSmall, color = Muted,
                             modifier = Modifier.align(Alignment.CenterHorizontally).padding(vertical = 8.dp))
                     }
@@ -85,11 +85,11 @@ fun UrnApp(platform: AppPlatform) {
 }
 
 @Composable
-private fun BrandHeader() {
+private fun BrandHeader(device: Boolean) {
     Column(Modifier.fillMaxWidth().background(Background).statusBarsPadding().padding(20.dp, 12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Race Logger URN", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        Text("M0 · ТЕСТОВЫЕ ДАННЫЕ", color = TestAmber, style = MaterialTheme.typography.labelMedium,
+        Text(if (device) "ДАТЧИКИ ТЕЛЕФОНА" else "ИМИТАЦИЯ · ТЕСТОВЫЕ ДАННЫЕ", color = if (device) Accent else TestAmber, style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold)
     }
 }
@@ -104,23 +104,31 @@ private fun RecordScreen(state: AppState, controller: AppController, openProfile
         }
     }
     Panel {
-        Text("Источник теста", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        ChoiceField("Конфигурация", state.scenario.name,
-            DemoScenario.entries.map { it.name to scenarioTitle(it) },
-            enabled = !state.recording && !state.busy && !state.pendingSave,
-            onSelect = { controller.selectScenario(DemoScenario.valueOf(it)) })
-        Text(scenarioDescription(state.scenario), color = Muted, style = MaterialTheme.typography.bodyMedium)
-        HorizontalDivider(color = Color(0xFF304052))
-        Text("Сейчас приложение создаёт синтетический заезд. Датчики телефона и адаптеры ещё не подключены.",
-            color = TestAmber, style = MaterialTheme.typography.bodySmall)
-        Text("До 60 секунд при открытом приложении. Это проверка записи и обмена файлами, не автомобильные измерения.",
+        val enabled = state.storageReady && !state.recording && !state.busy && !state.pendingSave
+        Text("Сохранение на телефоне", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        ChoiceField("Источник", if (state.device) "device" else state.scenario.name,
+            listOf("device" to "Датчики телефона") + DemoScenario.entries.map { it.name to "Тест · " + scenarioTitle(it) },
+            enabled = enabled, onSelect = { controller.selectInput(if (it == "device") null else DemoScenario.valueOf(it)) })
+        if (state.device) {
+            Text("Акселерометр с гравитацией и гироскоп в осях телефона. Калибровки по осям автомобиля пока нет.",
+                color = Muted, style = MaterialTheme.typography.bodyMedium)
+            if (!state.recording) Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = state.location, enabled = enabled, onCheckedChange = controller::includeLocation)
+                Text("Добавить геопозицию в этот заезд и его ZIP", style = MaterialTheme.typography.bodyMedium)
+            }
+        } else {
+            Text(scenarioDescription(state.scenario), color = Muted, style = MaterialTheme.typography.bodyMedium)
+            Text("Все данные синтетические. Подключение реальных адаптеров пока в разработке.",
+                color = TestAmber, style = MaterialTheme.typography.bodySmall)
+        }
+        Text("До 60 секунд при открытом приложении. Адаптер и карта памяти для записи не нужны.",
             color = Muted, style = MaterialTheme.typography.bodySmall)
     }
     Panel {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween) {
             Column {
-                Text(if (state.recording) "Тестовая запись идёт" else "Длительность", color = Muted,
+                Text(if (state.recording) "Идёт запись" else "Длительность", color = Muted,
                     style = MaterialTheme.typography.labelLarge)
                 Text(duration(state.elapsedMillis), style = MaterialTheme.typography.displaySmall,
                     fontWeight = FontWeight.Bold)
@@ -142,7 +150,7 @@ private fun RecordScreen(state: AppState, controller: AppController, openProfile
         }
     }
     if (state.readings.isNotEmpty()) {
-        SectionTitle("Показания тестового источника", "Недоступные каналы не заменяются нулями.")
+        SectionTitle("Показания", "Недоступные каналы не заменяются нулями.")
         Panel {
             state.readings.forEachIndexed { index, reading ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -173,7 +181,7 @@ private fun CaptureButton(state: AppState, controller: AppController) {
         else -> Button(onClick = controller::start,
             enabled = state.storageReady && !state.busy && state.catalog.selectedMetadata() != null,
             modifier = Modifier.fillMaxWidth()) {
-            Text(if (state.busy) "Подготавливаем…" else "Начать тестовую запись")
+            Text(if (state.busy) "Подготавливаем…" else if (state.device) "Начать запись" else "Начать тестовую запись")
         }
     }
 }
@@ -199,7 +207,7 @@ private fun ProfilesScreen(state: AppState, controller: AppController) {
     val enabled = state.storageReady && !state.recording && !state.busy && !state.pendingSave
     SectionTitle("Мои профили", "У места может быть несколько конфигураций. Последний выбор запоминается отдельно для каждого места.")
     Panel { ProfileSelection(state, controller) }
-    ProfileEditor("Добавить машину", "Название машины", "Например: Audi A5", vehicleName,
+    ProfileEditor("Добавить машину", "Название машины", "Например, Трековая машина", vehicleName,
         enabled, { vehicleName = it }, { controller.addVehicle(vehicleName) })
     ProfileEditor("Добавить место", "Название автодрома или маршрута", "Например: Игора Драйв", venueName,
         enabled, { venueName = it }, { controller.addVenue(venueName) })
@@ -230,24 +238,24 @@ private fun ProfileEditor(title: String, label: String, placeholder: String, val
 
 @Composable
 private fun HistoryScreen(state: AppState, controller: AppController) {
-    SectionTitle("История заездов", "${state.history.size} сохранённых тестовых записей")
+    SectionTitle("История заездов", "${state.history.size} сохранённых записей")
     Panel {
         Text("Как передать запись", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Text("Заезды хранятся внутри приложения. Кнопка «Поделиться ZIP» откроет системное меню: " +
             "можно сохранить архив в файлы или отправить через мессенджер.", color = Muted,
             style = MaterialTheme.typography.bodyMedium)
-        Text("Архив содержит названия машины и трассы, каналы, временные метки и признак тестовых данных. " +
-            "Новый мобильный формат ещё требует отдельного импортёра в настольном URN.",
+        Text("Архив может содержать координаты, названия машины и трассы. " +
+            "На ПК откройте «История заездов» → «Импорт ZIP с телефона» в версии с поддержкой мобильных архивов.",
             color = Muted, style = MaterialTheme.typography.bodySmall)
     }
     if (state.history.isEmpty()) Panel {
         Text("Первый заезд ещё впереди", style = MaterialTheme.typography.titleMedium)
-        Text("Выберите профили на вкладке «Запись» и запустите короткую тестовую запись.", color = Muted)
+        Text("Выберите профили на вкладке «Запись» и запустите короткую запись.", color = Muted)
     }
     state.history.forEach { item ->
         Panel {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("ТЕСТОВАЯ ЗАПИСЬ", color = TestAmber, style = MaterialTheme.typography.labelSmall)
+                Text(if (item.testFixture) "ТЕСТОВАЯ ЗАПИСЬ" else "ЗАПИСЬ С ТЕЛЕФОНА", color = if (item.testFixture) TestAmber else Accent, style = MaterialTheme.typography.labelSmall)
                 Text(duration(item.durationMillis), color = Accent, style = MaterialTheme.typography.labelLarge)
             }
             Text(item.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -314,10 +322,10 @@ private fun MessageCard(message: String, error: Boolean, dismiss: () -> Unit) {
 }
 
 private fun scenarioTitle(scenario: DemoScenario?) = when (scenario) {
-    null -> "Запись устройства"
+    null -> "Датчики телефона"
     DemoScenario.PHONE_ONLY -> "Только телефон"
-    DemoScenario.PARTIAL_ADAPTER -> "Телефон + часть данных автомобиля"
-    DemoScenario.EXTENDED_ADAPTER -> "Расширенные автомобильные данные"
+    DemoScenario.PARTIAL_ADAPTER -> "Телефон + серийный OBD-адаптер"
+    DemoScenario.EXTENDED_ADAPTER -> "Телефон + модуль URN CAN FD"
 }
 private fun scenarioDescription(scenario: DemoScenario) = when (scenario) {
     DemoScenario.PHONE_ONLY -> "Тестовые координаты, скорость и ускорения. Без педалей, оборотов и колёс."
