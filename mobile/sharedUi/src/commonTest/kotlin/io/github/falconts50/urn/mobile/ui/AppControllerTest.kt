@@ -96,6 +96,8 @@ class AppControllerTest {
         var controller = AppController(platform, StandardTestDispatcher(testScheduler))
         try {
             runCurrent(); seed(controller)
+            val vehicle = controller.state.value.catalog.selectedVehicleId!!
+            controller.saveTyreModel(vehicle, "Blizzak Ice"); runCurrent()
             controller.start(); runCurrent()
             assertTrue(controller.state.value.recording)
             platform.micros = 5_000_000L
@@ -111,6 +113,10 @@ class AppControllerTest {
             assertEquals(checkpointSession.manifest.sessionId, recovered.id)
             assertEquals(5_000L, recovered.durationMillis)
             assertTrue(recovered.interrupted)
+            assertEquals("Blizzak Ice", recovered.tyreModel)
+            controller.saveTyreModel(vehicle, ""); runCurrent()
+            assertNull(controller.state.value.catalog.selectedMetadata()!!.tyreModel)
+            assertEquals("Blizzak Ice", controller.state.value.history.single().tyreModel)
             assertFalse(controller.state.value.recording)
             assertTrue(controller.state.value.storageReady)
             val persisted = CoreJson.decodeSession(platform.files["session-${recovered.id}.json"]!!)
