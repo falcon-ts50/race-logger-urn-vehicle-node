@@ -224,7 +224,7 @@ private fun ProfilesScreen(state: AppState, controller: AppController) {
             }
         }
     }
-    ProfileEditor("Добавить машину", "Название машины", "Например: Audi A5", vehicleName,
+    ProfileEditor("Добавить машину", "Название машины", "Например, «Трековая машина»", vehicleName,
         enabled, { vehicleName = it }, { controller.addVehicle(vehicleName) })
     ProfileEditor("Добавить место", "Название автодрома или маршрута", "Например: Игора Драйв", venueName,
         enabled, { venueName = it }, { controller.addVenue(venueName) })
