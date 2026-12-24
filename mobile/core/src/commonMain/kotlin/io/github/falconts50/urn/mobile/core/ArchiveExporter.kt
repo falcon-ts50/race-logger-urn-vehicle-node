@@ -44,7 +44,20 @@ object ArchiveExporter {
             Device capture: consult each source and channel descriptor for provenance and quality.
             Source availability and sample quality must be considered separately.
         """.trimIndent()
-        text("README.txt", provenance + "\n\n" + """
+        val context = buildString {
+            if (session.manifest.sources.any { it.kind == "OBD_BLE" }) {
+                appendLine("Mode 01 OBD timestamps use the phone clock at reply completion. ECU observation time is unknown.")
+                appendLine("OBD nominal rates are polling targets. Actual counts include valid responses only.")
+            }
+            if (session.manifest.sources.any { it.kind == "PHONE_ENVIRONMENT" }) {
+                appendLine("Phone environmental sensors measure conditions at the phone, potentially inside a cabin.")
+            }
+            if (session.manifest.sources.any { it.kind == "WEATHER_MODEL" }) {
+                appendLine("Weather data by Open-Meteo (https://open-meteo.com/), CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).")
+                appendLine("Selected model fields at rounded coordinates. Source time is model Unix time, run time is receipt.")
+            }
+        }
+        text("README.txt", provenance + "\n" + context + "\n" + """
             Race Logger URN mobile archive, schema 1
             Text: UTF-8. CSV: comma-separated, dot decimal separator, quoted fields where needed.
             Normalized and receipt timestamps: microseconds from session start. Source timestamps

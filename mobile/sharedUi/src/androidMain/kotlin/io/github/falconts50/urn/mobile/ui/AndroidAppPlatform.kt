@@ -8,17 +8,24 @@ import android.util.AtomicFile
 import androidx.core.content.FileProvider
 import java.io.File
 import java.io.IOException
+import java.net.URL
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.UUID
+import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Local, private storage. Sharing grants access to one exported archive, not all recordings. */
-class AndroidAppPlatform(private val context: Context, override val sensors: PhoneSensors) : AppPlatform {
+class AndroidAppPlatform(
+    private val context: Context,
+    override val sensors: PhoneSensors,
+    override val ble: BleTransport,
+) : AppPlatform {
     override val platformName: String = "ANDROID"
     private val storageMutex = Mutex()
     private val records = File(context.filesDir, "records")
@@ -30,6 +37,38 @@ class AndroidAppPlatform(private val context: Context, override val sensors: Pho
     override fun formatTimestamp(epochMillis: Long): String =
         DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")
             .format(Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()))
+
+    override suspend fun fetchWeather(url: String): String? = withContext(Dispatchers.IO) {
+        if (!url.startsWith("https://api.open-meteo.com/v1/forecast?")) return@withContext null
+        try {
+            val request = URL(url).openConnection() as HttpsURLConnection
+            try {
+                request.instanceFollowRedirects = false
+                request.useCaches = false
+                request.connectTimeout = 3_000
+                request.readTimeout = 3_000
+                if (request.responseCode != HttpsURLConnection.HTTP_OK) return@withContext null
+                // Bound the actual response even when Content-Length is absent or compressed.
+                val bytes = ByteArray(64 * 1024 + 1)
+                var size = 0
+                request.inputStream.use { input ->
+                    while (size < bytes.size) {
+                        ensureActive()
+                        val count = input.read(bytes, size, bytes.size - size)
+                        if (count < 0) break
+                        size += count
+                    }
+                }
+                if (size in 1 until bytes.size) bytes.decodeToString(0, size, throwOnInvalidSequence = true) else null
+            } finally {
+                request.disconnect()
+            }
+        } catch (_: IOException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        }
+    }
 
     override suspend fun readText(name: String): String? = withContext(Dispatchers.IO) {
         storageMutex.withLock {
