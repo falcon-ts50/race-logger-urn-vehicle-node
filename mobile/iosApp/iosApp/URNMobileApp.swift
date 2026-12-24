@@ -16,7 +16,7 @@ struct URNMobileApp: App {
 
 private struct ComposeHost: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UIViewController {
-        MainViewControllerKt.MainViewController(sensors: DeviceSensors())
+        MainViewControllerKt.MainViewController(sensors: DeviceSensors(), ble: VLinkerBle())
     }
 
     func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
@@ -24,9 +24,16 @@ private struct ComposeHost: UIViewControllerRepresentable {
 
 private final class DeviceSensors: NSObject, PhoneSensors, CLLocationManagerDelegate {
     private let motion = CMMotionManager()
+    private let altimeter = CMAltimeter()
     private var location: CLLocationManager?
     private var sink: PhoneSink?
     private var background: NSObjectProtocol?
+
+    func environment() -> Int32 {
+        guard CMAltimeter.isRelativeAltitudeAvailable() else { return 0 }
+        let status = CMAltimeter.authorizationStatus()
+        return status == .authorized || status == .notDetermined ? 1 : 0
+    }
 
     func start(location includeLocation: Bool, sink: PhoneSink) -> Bool {
         guard motion.isAccelerometerAvailable, motion.isGyroAvailable else { return false }
@@ -43,6 +50,20 @@ private final class DeviceSensors: NSObject, PhoneSensors, CLLocationManagerDele
             guard let data else { return }
             let r = data.rotationRate
             sink?.rotation(timeUs: Int64(data.timestamp * 1e6), x: r.x, y: r.y, z: r.z)
+        }
+        if environment() & 1 != 0 {
+            // Relative altitude updates also carry the absolute pressure at the phone.
+            altimeter.startRelativeAltitudeUpdates(to: .main) { [weak self, weak sink] data, error in
+                guard let self, let sink, self.sink === sink else { return }
+                if error != nil {
+                    self.altimeter.stopRelativeAltitudeUpdates()
+                    return
+                }
+                guard let data else { return }
+                let hPa = data.pressure.doubleValue * 10
+                guard hPa.isFinite, hPa > 0 else { return }
+                sink.pressure(timeUs: Int64(data.timestamp * 1e6), hPa: hPa)
+            }
         }
         background = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification,
             object: nil, queue: .main) { [weak sink] _ in sink?.background() }
@@ -84,6 +105,7 @@ private final class DeviceSensors: NSObject, PhoneSensors, CLLocationManagerDele
         background = nil
         motion.stopAccelerometerUpdates()
         motion.stopGyroUpdates()
+        altimeter.stopRelativeAltitudeUpdates()
         location?.stopUpdatingLocation()
         location?.delegate = nil
         location = nil

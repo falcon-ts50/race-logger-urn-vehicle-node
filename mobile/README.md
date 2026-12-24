@@ -17,8 +17,16 @@ In **0.1.1**, the phone manages vehicle and track profiles, runs the recording, 
 | Equipment | Channels | What you can test now |
 |---|---|---|
 | Phone | Accelerometer, gyroscope and optional location | Native iOS and Android sensors. Testing on physical devices is pending |
-| Phone + off-the-shelf OBD adapter | Available vehicle parameters such as ECU speed and engine RPM | Simulation of two channels with a disconnect and recovery |
+| Phone + vLinker MS | Engine RPM, ECU speed, ambient temperature and barometric pressure when supported | Experimental BLE in build 3. Physical validation pending |
 | Phone + custom URN reader | Passive Classical CAN and CAN FD reception, additional channels after decoding | Extended simulation. Physical reader connectivity is still planned |
+
+### vLinker MS and environment
+
+Build 3 is an experimental foreground driver. For a first check, use a test bench or a parked vehicle. Select **Датчики телефона** and tap **Найти vLinker MS по BLE**. If the adapter only offers MFi, use VgateFwUpdater to select BLE+BT and cycle adapter power as described by Vgate for [iOS](https://forum.vgatemall.com/showthread.php?tid=6621) and [Android](https://forum.vgatemall.com/showthread.php?tid=6622). Close other adapter apps.
+
+Select the device to start standard OBD Mode 01 read requests. Check which channels respond, then tap **Начать запись с vLinker MS**. After stopping, **Заезды** shows valid samples per second over the whole run, including gaps. The phone keeps recording if BLE drops. Reconnect before the next run. MFi, multi-ECU polling and vehicle-specific diagnostics are out of scope for this build.
+
+The phone records local pressure when available. Android also checks for actual ambient temperature and relative humidity sensors. Inside a vehicle these sensors may describe cabin conditions. To add model estimates of outside air temperature, relative humidity and surface pressure, enable location and separately opt into weather for that run. One request sends the first valid position rounded to 0.01° to [Open-Meteo](https://open-meteo.com/). Full location samples stay in the local recording and exported ZIP. The free endpoint is for [non-commercial use](https://open-meteo.com/en/terms). Data by Open-Meteo, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Recording works offline.
 
 ### First phone test
 
@@ -26,7 +34,7 @@ The mobile interface currently uses Russian labels. The steps below give the lab
 
 1. Create a vehicle, venue and layout. Choose **Датчики телефона** (phone sensors).
 2. Leave location off. Place the phone on a desk, tap **Начать запись** (start recording), wait a few seconds and rotate the phone. Tap **Остановить и сохранить** (stop and save). Check that the run appears in the history and survives an app restart.
-3. For a second run, you can enable location. Only this mode requests location permission. Android requires precise location. If you decline, motion recording continues. A recording without coordinates has no route.
+3. For a second run, you can enable location. Android 8–11 also requires location permission for BLE scans, which do not enable route recording. Android requires precise location. If you decline, motion recording continues. A recording without coordinates has no route.
 4. Open **Заезды** (recordings) and tap **Поделиться ZIP** (share ZIP). The archive includes profile names and may contain coordinates. Check the recipient before sharing.
 5. On a desktop build that supports mobile schema 1, use **Recording history → Import phone ZIP**. Select the original ZIP without extracting it. Desktop release 0.1.4 predates this feature.
 
@@ -105,7 +113,7 @@ Export recordings you want to keep before uninstalling the app. Uninstalling may
 
 ### Next steps
 
-Measure actual sample rates and clock behaviour on physical phones, calibrate the vehicle axes and support longer sessions with queued disk writes. Then connect a retail adapter and verify its channels one by one. The custom reader will extend this setup as described in [ADR 0003](../docs/decisions/0003-phone-recorder.md).
+Measure actual sample rates and clock behaviour on physical phones, calibrate the vehicle axes and support longer sessions with queued disk writes. Verify the vLinker MS channels and BLE timing on real hardware. The custom reader will extend this setup as described in [ADR 0003](../docs/decisions/0003-phone-recorder.md).
 
 ## Русский
 
@@ -118,14 +126,27 @@ Measure actual sample rates and clock behaviour on physical phones, calibrate th
 | Оборудование | Каналы | Что можно проверить сейчас |
 |---|---|---|
 | Телефон | Акселерометр и гироскоп, по выбору геопозиция | В приложении подключены датчики iOS и Android. Нужна проверка на устройствах |
-| Телефон и серийный OBD-адаптер | Доступные параметры автомобиля, например скорость ЭБУ и обороты двигателя | Имитация двух каналов с потерей и восстановлением связи |
+| Телефон и vLinker MS | Обороты, скорость ЭБУ, наружная температура и атмосферное давление при поддержке ЭБУ | Экспериментальный BLE в сборке 3. Нужна проверка на устройстве |
 | Телефон и модуль URN | Пассивный приём Classical CAN и CAN FD, дополнительные каналы после декодирования | Имитация расширенного набора. Связь с физическим модулем ещё в разработке |
+
+### vLinker MS и условия заезда
+
+Сборка 3 добавляет экспериментальный драйвер BLE. Первую проверку проводи на стенде или в неподвижной машине.
+
+1. Если адаптер работает в режиме MFi, выбери BLE+BT в VgateFwUpdater и перезапусти питание адаптера по инструкции Vgate для [iOS](https://forum.vgatemall.com/showthread.php?tid=6621) или [Android](https://forum.vgatemall.com/showthread.php?tid=6622). Закрой другие приложения, подключённые к адаптеру.
+2. Выбери **«Датчики телефона» → «Найти vLinker MS по BLE»**. Разреши Bluetooth и выбери своё устройство. При выборе начинаются диагностические запросы на чтение. Включи зажигание для ответа ЭБУ. Дождись списка доступных каналов.
+3. Нажми **«Начать запись с vLinker MS»**. Проверь показания. Выключи Bluetooth для проверки обрыва. Телефон должен продолжить запись, показания ЭБУ станут недоступны. После остановки в разделе **«Заезды»** сверь число отсчётов и среднюю частоту за весь заезд, включая пропуски. Перед следующим заездом подключись заново.
+4. Для сравнения условий запиши заезд с геопозицией и отдельной галочкой погоды. Затем проверь режим без сети и без геопозиции. Датчики телефона и адаптера работают автономно.
+
+Телефон записывает доступные показания барометра. На Android дополнительно проверяется наличие датчиков температуры окружающего воздуха и относительной влажности. Внутри машины они могут отражать условия в салоне. Температуру воздуха на улице и атмосферное давление запрашиваем у ЭБУ отдельно. Получение влажности из автомобиля, MFi и одновременный опрос нескольких блоков пока не реализованы.
+
+С твоего согласия приложение один раз за заезд передаёт [Open-Meteo](https://open-meteo.com/) первые принятые координаты с округлением до 0,01°. Точные координаты остаются в записи и ZIP. Погодная модель даёт температуру, относительную влажность и давление у поверхности. Параметры запроса и [условия использования](https://open-meteo.com/en/terms) рассчитаны на некоммерческое применение. Данные Open-Meteo доступны по [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 ### Первый тест на телефоне
 
 1. Создай профили машины, места и конфигурации. Выбери источник **«Датчики телефона»**.
 2. Оставь геопозицию выключенной. Положи телефон на стол, нажми **«Начать запись»**, через несколько секунд поверни телефон и нажми **«Остановить и сохранить»**. Убедись, что заезд появился в истории и остался там после перезапуска.
-3. При необходимости включи геопозицию перед следующим стартом. Разрешение запрашивается только для этого режима. Для Android нужен доступ к точной геопозиции. При отказе запись движения продолжается. Без координат траектория не строится.
+3. При необходимости включи геопозицию перед следующим стартом. На Android 8–11 разрешение на геопозицию нужно и для поиска BLE. Сам поиск запись координат не включает. Для Android нужен доступ к точной геопозиции. При отказе запись движения продолжается. Без координат траектория не строится.
 4. На вкладке **«Заезды»** нажми **«Поделиться ZIP»**. Архив содержит названия профилей и может включать координаты. Перед отправкой проверь получателя.
 5. В настольной сборке с поддержкой мобильной схемы 1 выбери **«История заездов» → «Импорт ZIP с телефона»**. Укажи исходный ZIP без распаковки. В опубликованной настольной версии 0.1.4 этой кнопки ещё нет.
 
@@ -206,4 +227,4 @@ python3 tools/check_mobile_archive.py mobile/core/build/fixtures/*.zip
 
 ### Следующий этап
 
-Проверить реальные частоты и временные шкалы на устройствах, откалибровать оси автомобиля и перейти к длительной записи с дисковой очередью. Затем подключить серийный адаптер и проверить каждый канал. Собственный модуль расширяет набор источников по [ADR 0003](../docs/decisions/0003-phone-recorder.md).
+Проверить реальные частоты и временные шкалы на устройствах, откалибровать оси автомобиля и перейти к длительной записи с дисковой очередью. Проверить каждый канал и задержки BLE с реальным vLinker MS. Собственный модуль расширяет набор источников по [ADR 0003](../docs/decisions/0003-phone-recorder.md).

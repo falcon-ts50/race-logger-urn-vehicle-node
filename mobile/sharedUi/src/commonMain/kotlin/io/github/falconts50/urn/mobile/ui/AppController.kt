@@ -5,6 +5,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -16,6 +17,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -40,6 +42,7 @@ data class HistoryItem(
     val interrupted: Boolean,
     val sampleCount: Int,
     val tyreModel: String? = null,
+    val obdRates: List<String> = emptyList(),
 )
 
 data class AppState(
@@ -49,7 +52,9 @@ data class AppState(
     val catalog: ProfileCatalog = ProfileCatalog(),
     val scenario: DemoScenario = DemoScenario.PHONE_ONLY,
     val device: Boolean = false,
+    val ble: BleStatus? = null,
     val location: Boolean = false,
+    val weather: Boolean = false,
     val recording: Boolean = false,
     val elapsedMillis: Long = 0,
     val adapterConnected: Boolean? = null,
@@ -74,8 +79,14 @@ class AppController(
     private var index = SessionIndex()
     private var recorder: MobileRecorder? = null
     private var sink: PhoneSink? = null
+    private var weatherJob: Job? = null
     private var startedMonotonicMicros = 0L
     private var pendingSession: RecordedSession? = null
+    private val adapter = platform.ble?.let { transport ->
+        VLinker(transport, scope, platform::monotonicMicros) { status ->
+            mutableState.update { it.copy(ble = status) }
+        }
+    }
 
     init {
         scope.launch {
@@ -115,20 +126,35 @@ class AppController(
             historyItem(session)
         }
         mutableState.value = AppState(loading = false, storageReady = true, catalog = catalog, history = history, device = platform.sensors != null,
+            ble = adapter?.let { BleStatus() },
             notice = if (recovered) "Восстановлена сохранённая часть предыдущей записи. Её состояние отмечено в истории." else null)
     }
 
     fun selectInput(scenario: DemoScenario?) {
         val state = mutableState.value
         if (state.recording || state.busy || state.pendingSave || (scenario == null && platform.sensors == null)) return
-        mutableState.update { it.copy(device = scenario == null, location = false,
+        adapter?.stop()
+        mutableState.update { it.copy(device = scenario == null, location = false, weather = false,
             scenario = scenario ?: DemoScenario.PHONE_ONLY, readings = emptyList(), adapterConnected = null,
             elapsedMillis = 0, sampleCount = 0, notice = null) }
     }
 
+    private fun canConfigureBle(): Boolean = mutableState.value.let {
+        it.storageReady && it.device && !it.recording && !it.pendingSave && !it.busy
+    }
+
+    fun scanBle() { if (canConfigureBle()) adapter?.scan() }
+    fun connectBle(id: String) { if (canConfigureBle()) adapter?.connect(id) }
+    fun disconnectBle() { if (canConfigureBle()) adapter?.stop() }
+
     fun includeLocation(enabled: Boolean) {
         mutableState.update { if (it.device && !it.recording && !it.busy && !it.pendingSave)
-            it.copy(location = enabled) else it }
+            it.copy(location = enabled, weather = enabled && it.weather) else it }
+    }
+
+    fun includeWeather(enabled: Boolean) {
+        mutableState.update { if (it.device && it.location && !it.recording && !it.busy && !it.pendingSave)
+            it.copy(weather = enabled) else it }
     }
 
     fun addVehicle(name: String) = changeCatalog { catalog ->
@@ -188,10 +214,13 @@ class AppController(
         }
         val sessionId = platform.newId().also(::requireSafeId)
         val state = mutableState.value
+        check(state.ble?.canStart != false) { "Завершите подключение или выберите запись только с телефона" }
+        val pids = adapter?.supported.orEmpty()
         val os = RecorderPlatform.valueOf(platform.platformName)
         startedMonotonicMicros = platform.monotonicMicros()
         val newRecorder = if (state.device) {
-            PhoneCapture(sessionId, platform.epochMillis(), startedMonotonicMicros, os, metadata, state.location)
+            PhoneCapture(sessionId, platform.epochMillis(), startedMonotonicMicros, os, metadata, state.location, pids,
+                platform.sensors?.environment() ?: 0, state.weather)
         } else DemoRecorder(sessionId, platform.epochMillis(), os, metadata, state.scenario)
         newRecorder.advanceTo(0)
         // Publish data before the pointer. A failed index write never reports a started recording.
@@ -200,11 +229,11 @@ class AppController(
         writeIndex(next)
         index = next
         recorder = newRecorder
-        mutableState.update { it.copy(notice = null, error = null, readings = emptyList(), location = false) }
+        mutableState.update { it.copy(notice = null, error = null, readings = emptyList(), location = false, weather = false) }
         if (newRecorder is PhoneCapture) {
             val handle = PhoneSink(newRecorder, platform::monotonicMicros,
                 { message -> mutableState.update { it.copy(notice = message) } },
-                { stop() })
+                { stop() }, if (state.weather) { lat, lon -> requestWeather(newRecorder, lat, lon) } else null)
             sink = handle
             val available = try { platform.sensors?.start(state.location, handle) == true }
                 catch (_: Exception) { false }
@@ -213,12 +242,36 @@ class AppController(
                 complete(newRecorder.recordedSession().markInterrupted())
                 error("Не удалось запустить датчики телефона. Можно проверить запись в режиме имитации.")
             }
+            if (pids.isNotEmpty()) adapter?.start(newRecorder)
         } else startedMonotonicMicros = platform.monotonicMicros()
         publish(newRecorder.snapshot(), newRecorder.channels)
         runCapture(newRecorder)
     }
 
+    private fun requestWeather(owner: PhoneCapture, lat: Double, lon: Double) {
+        weatherJob = scope.launch {
+            val result = try {
+                withTimeoutOrNull(7_000) {
+                    platform.fetchWeather(WeatherSnapshot.url(lat, lon))?.let {
+                        WeatherSnapshot.parse(it, platform.epochMillis())
+                    }
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                null
+            }
+            if (recorder !== owner) return@launch
+            owner.weather(result, platform.monotonicMicros())
+            if (result == null) mutableState.update {
+                it.copy(notice = "Не удалось получить погоду. Запись с датчиков продолжается.")
+            }
+        }
+    }
+
     private fun stopSensors() {
+        weatherJob?.cancel()
+        weatherJob = null
+        adapter?.stop()
         val handle = sink ?: return
         handle.active = false
         sink = null
@@ -337,11 +390,18 @@ class AppController(
 
     private fun historyItem(session: RecordedSession): HistoryItem {
         val metadata = session.manifest.metadata
+        val diagnostics = session.diagnostics
+        val obdRates = session.channels.filter { !session.manifest.testFixture && it.sourceId == ADAPTER }.map {
+            val count = diagnostics.countsByChannel[it.id] ?: 0
+            val rate = if (diagnostics.durationMillis > 0) fixed(count * 1000.0 / diagnostics.durationMillis, 2) else "—"
+            "${it.label} · $count отсч. · $rate Гц"
+        }
         val title = if (metadata.venue.name == metadata.layout.name) metadata.venue.name
             else "${metadata.venue.name} · ${metadata.layout.name}"
         return HistoryItem(session.manifest.sessionId, title, metadata.vehicle.name, session.manifest.testFixture,
             platform.formatTimestamp(session.manifest.startedAtEpochMillis), session.diagnostics.durationMillis,
-            session.manifest.scenario, session.manifest.status == SessionStatus.INTERRUPTED, session.samples.size, metadata.tyreModel)
+            session.manifest.scenario, session.manifest.status == SessionStatus.INTERRUPTED, session.samples.size,
+            metadata.tyreModel, obdRates)
     }
 
     private suspend fun readSession(id: String): RecordedSession {
@@ -380,6 +440,7 @@ class AppController(
                     raw * 60.0 / (2.0 * kotlin.math.PI) to "об/мин"
                     else raw * 180.0 / kotlin.math.PI to "°/с"
                 "rpm" -> raw to "об/мин"
+                "hPa" -> raw to "гПа"
                 "bar" -> raw to "бар"
                 "deg" -> raw to "°"
                 else -> raw to channel.unit

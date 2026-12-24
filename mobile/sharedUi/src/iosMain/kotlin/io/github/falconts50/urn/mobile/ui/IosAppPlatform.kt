@@ -5,6 +5,7 @@ package io.github.falconts50.urn.mobile.ui
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -12,11 +13,19 @@ import platform.Foundation.NSData
 import platform.Foundation.NSDate
 import platform.Foundation.NSDateFormatter
 import platform.Foundation.NSDocumentDirectory
+import platform.Foundation.NSError
 import platform.Foundation.NSFileManager
+import platform.Foundation.NSHTTPURLResponse
 import platform.Foundation.NSLocale
 import platform.Foundation.NSProcessInfo
 import platform.Foundation.NSSearchPathForDirectoriesInDomains
 import platform.Foundation.NSURL
+import platform.Foundation.NSURLRequest
+import platform.Foundation.NSURLSession
+import platform.Foundation.NSURLSessionConfiguration
+import platform.Foundation.NSURLSessionDataDelegateProtocol
+import platform.Foundation.NSURLSessionDataTask
+import platform.Foundation.NSURLSessionTask
 import platform.Foundation.NSUUID
 import platform.Foundation.NSUserDomainMask
 import platform.Foundation.create
@@ -27,9 +36,15 @@ import platform.Foundation.writeToFile
 import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIViewController
 import platform.UIKit.popoverPresentationController
+import platform.darwin.NSObject
 import platform.posix.memcpy
+import kotlin.coroutines.resume
 
-class IosAppPlatform(override val sensors: PhoneSensors, private val presenter: () -> UIViewController?) : AppPlatform {
+class IosAppPlatform(
+    override val sensors: PhoneSensors,
+    override val ble: BleTransport,
+    private val presenter: () -> UIViewController?,
+) : AppPlatform {
     override val platformName: String = "IOS"
     private val storageMutex = Mutex()
     private val documents: String =
@@ -42,6 +57,55 @@ class IosAppPlatform(override val sensors: PhoneSensors, private val presenter: 
         locale = NSLocale(localeIdentifier = "ru_RU")
         dateFormat = "dd.MM.yyyy HH:mm"
     }.stringFromDate(NSDate.dateWithTimeIntervalSince1970(epochMillis / 1_000.0))
+
+    override suspend fun fetchWeather(url: String): String? {
+        if (!url.startsWith("https://api.open-meteo.com/v1/forecast?")) return null
+        val endpoint = NSURL.URLWithString(url) ?: return null
+        return suspendCancellableCoroutine { continuation ->
+            val configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration().apply {
+                URLCache = null
+            }
+            // NSURLSession serializes these callbacks on its own queue. Refuse redirects
+            // and enforce the body limit while receiving data, before decoding UTF-8.
+            val delegate = object : NSObject(), NSURLSessionDataDelegateProtocol {
+                private val bytes = ByteArray(64 * 1024)
+                private var size = 0
+                private var overflow = false
+
+                override fun URLSession(
+                    session: NSURLSession,
+                    task: NSURLSessionTask,
+                    willPerformHTTPRedirection: NSHTTPURLResponse,
+                    newRequest: NSURLRequest,
+                    completionHandler: (NSURLRequest?) -> Unit,
+                ) = completionHandler(null)
+
+                override fun URLSession(session: NSURLSession, dataTask: NSURLSessionDataTask, didReceiveData: NSData) {
+                    if (overflow || didReceiveData.length == 0uL) return
+                    if (didReceiveData.length > (bytes.size - size).toULong()) {
+                        overflow = true
+                        dataTask.cancel()
+                        return
+                    }
+                    bytes.usePinned { memcpy(it.addressOf(size), didReceiveData.bytes, didReceiveData.length) }
+                    size += didReceiveData.length.toInt()
+                }
+
+                override fun URLSession(session: NSURLSession, task: NSURLSessionTask, didCompleteWithError: NSError?) {
+                    val status = (task.response as? NSHTTPURLResponse)?.statusCode
+                    val body = if (didCompleteWithError == null && status == 200L && !overflow && size > 0) {
+                        runCatching { bytes.decodeToString(endIndex = size, throwOnInvalidSequence = true) }.getOrNull()
+                    } else null
+                    continuation.resume(body)
+                }
+            }
+            val session = NSURLSession.sessionWithConfiguration(configuration, delegate, null)
+            val task = session.dataTaskWithURL(endpoint)
+            continuation.invokeOnCancellation { task.cancel() }
+            task.resume()
+            session.finishTasksAndInvalidate()
+        }
+    }
 
     override suspend fun readText(name: String): String? = withContext(Dispatchers.Default) {
         storageMutex.withLock {

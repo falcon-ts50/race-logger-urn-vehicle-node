@@ -22,10 +22,12 @@
     <string>$(CURRENT_PROJECT_VERSION)</string>
     <key>LSRequiresIPhoneOS</key>
     <true/>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>Для поиска адаптера vLinker MS и записи данных автомобиля во время заезда.</string>
     <key>NSMotionUsageDescription</key>
-    <string>Для записи ускорений и угловой скорости телефона во время заезда.</string>
+    <string>Для записи ускорений, угловой скорости и атмосферного давления во время заезда.</string>
     <key>NSLocationWhenInUseUsageDescription</key>
-    <string>Для записи траектории и скорости в выбранном заезде. Координаты попадут в экспортируемый ZIP.</string>
+    <string>Для записи траектории и скорости в выбранном заезде. Координаты попадут в ZIP. При отдельном согласии округлённая позиция передаётся Open-Meteo для получения погоды.</string>
     <key>UIFileSharingEnabled</key>
     <true/>
     <key>LSSupportsOpeningDocumentsInPlace</key>

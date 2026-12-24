@@ -51,7 +51,7 @@ jobs:
           target = output / 'race-logger-urn-mobile-0.1.1-debug.apk'
           shutil.copyfile(source, target)
           (output / 'checksums.sha256').write_text(hashlib.sha256(target.read_bytes()).hexdigest() + '  ' + target.name + '\n')
-          (output / 'build-info.json').write_text(json.dumps({'version': '0.1.1', 'commit': os.environ['GITHUB_SHA'], 'capture': 'foreground-phone-and-demo', 'platform': 'ANDROID'}, indent=2) + '\n')
+          (output / 'build-info.json').write_text(json.dumps({'version': '0.1.1', 'commit': os.environ['GITHUB_SHA'], 'capture': 'foreground-phone-ble-environment-and-demo', 'platform': 'ANDROID'}, indent=2) + '\n')
           PY
       - name: Upload Android APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -77,10 +77,10 @@ jobs:
   ios:
     name: iOS device and simulator smoke builds
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 45
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
     defaults:
       run:
         working-directory: mobile
@@ -119,8 +119,8 @@ jobs:
                   if item.is_file():
                       archive.write(item, item.relative_to(staging.parent))
           (output / 'checksums.sha256').write_text(hashlib.sha256(target.read_bytes()).hexdigest() + '  ' + target.name + '\n')
-          (output / 'build-info.json').write_text(json.dumps({'version': '0.1.1', 'commit': os.environ['GITHUB_SHA'], 'capture': 'foreground-phone-and-demo', 'platform': 'IOS', 'signed': False}, indent=2) + '\n')
-          (output / 'INSTALL.txt').write_text('Unsigned physical-device development build. Sign locally before installation. Foreground phone sensors, optional location and separate simulated inputs. See docs/IOS-FIRST-TEST.md and mobile/README.md.\n')
+          (output / 'build-info.json').write_text(json.dumps({'version': '0.1.1', 'commit': os.environ['GITHUB_SHA'], 'capture': 'foreground-phone-ble-environment-and-demo', 'platform': 'IOS', 'signed': False}, indent=2) + '\n')
+          (output / 'INSTALL.txt').write_text('Unsigned physical-device development build. Sign locally before installation. Phone sensors, optional location, weather and vLinker MS BLE. Separate simulations. See docs/IOS-FIRST-TEST.md and mobile/README.md.\n')
           PY
       - name: Upload unsigned iPhone IPA
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

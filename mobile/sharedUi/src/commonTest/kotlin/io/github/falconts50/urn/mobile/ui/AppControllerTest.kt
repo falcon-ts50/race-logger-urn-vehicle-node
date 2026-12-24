@@ -369,7 +369,164 @@ class AppControllerTest {
         assertEquals(35_000L, result.samples.last().receivedTimeUs)
     }
 
-    private class FakeSensors : PhoneSensors {
+    @Test
+    fun bleCaptureKeepsPhoneAndAdapterMeasurementsSeparateThroughDropoutAndExport() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val ble = TestBle()
+        val device = FakeSensors(7)
+        val platform = MemoryPlatform(device, ble)
+        val app = AppController(platform, StandardTestDispatcher(testScheduler))
+        try {
+            runCurrent(); seed(app)
+            app.scanBle()
+            app.start(); runCurrent()
+            assertFalse(app.state.value.recording)
+            ble.sink.found("private-id", "vLinker MS-B")
+            app.connectBle("private-id")
+            probe(ble, temp = "41462A", pressure = "413365")
+            assertEquals(BlePhase.READY, app.state.value.ble?.phase)
+            app.start(); runCurrent()
+            assertEquals(0, app.state.value.sampleCount)
+            val phone = assertNotNull(device.sink)
+            fun answer(command: String, data: String) {
+                assertEquals(command, ble.commands.last())
+                platform.micros += 10_000
+                ble.sink.received("$data\r>")
+                runCurrent()
+            }
+            answer("010C", "410C1F40")
+            answer("010D", "410D48")
+            answer("0146", "414623")
+            answer("0133", "413364")
+            phone.pressure(40_000, 1002.4)
+            phone.ambientTemperature(40_000, 18.5)
+            phone.humidity(40_000, 51.0)
+            phone.humidity(40_001, 101.0)
+            platform.micros = 100_000
+            advanceTimeBy(100); runCurrent()
+            answer("010C", "NO DATA")
+            answer("010D", "410D24")
+            platform.micros = 200_000
+            advanceTimeBy(100); runCurrent()
+            assertTrue(app.state.value.readings.single { it.unit == "об/мин" }.stale)
+            answer("010C", "410C0FA0")
+            answer("010D", "410D00")
+            assertEquals(2, ble.commands.count { it == "0133" }) // Probe and first cycle only.
+            app.disconnectBle()
+            assertEquals(0, ble.stops)
+            ble.sink.failed("radio off")
+            ble.sink.received("410C0000\r>")
+            platform.micros = 400_000
+            phone.acceleration(390_000, 0.1, 0.2, 9.8)
+            advanceTimeBy(110); runCurrent()
+            assertTrue(app.state.value.recording)
+            assertTrue(app.state.value.readings.single { it.unit == "км/ч" }.stale)
+            assertFalse(app.state.value.readings.single { it.value == "1002.4" }.stale)
+            platform.micros = 1_000_000
+            app.stop(); runCurrent()
+            val item = app.state.value.history.single()
+            assertEquals(4, item.obdRates.size)
+            assertTrue(item.obdRates.any { it.contains("3 Гц") })
+            val json = platform.files.getValue("session-" + item.id + ".json")
+            assertFalse(json.contains("private-id"))
+            val session = CoreJson.decodeSession(json)
+            assertFalse(session.manifest.testFixture)
+            assertNull(session.manifest.scenario)
+            assertEquals(SessionStatus.COMPLETED, session.manifest.status)
+            val samples = session.samples.groupBy { it.channelId }
+            assertEquals(listOf(2000.0, 1000.0), samples.getValue("adapter.engine.rpm").map { it.value })
+            assertEquals(listOf(20.0, 10.0, 0.0), samples.getValue("adapter.vehicle.speed").map { it.value })
+            assertEquals(-5.0, samples.getValue("adapter.environment.temperature").single().value)
+            assertEquals(1000.0, samples.getValue("adapter.environment.pressure").single().value)
+            assertEquals(51.0, samples.getValue("phone.environment.relativeHumidity").single().value)
+            assertEquals(1002.4, samples.getValue("phone.environment.pressure").single().value)
+            assertEquals(18.5, samples.getValue("phone.environment.temperature").single().value)
+            assertEquals(3, session.samples.count { it.sourceId == "motion" })
+            assertTrue(session.events.any { it.kind == "OBD_GAP" })
+            assertTrue(session.events.any { it.kind == "OBD_RESUMED" })
+            assertTrue(session.events.any { it.sourceId == ADAPTER && it.state == AcquisitionState.DISCONNECTED })
+            val zip = ArchiveExporter.entries(session)
+            assertTrue(zip.getValue("vehicle.csv").decodeToString().contains("adapter.environment.pressure"))
+            assertTrue(zip.getValue("motion.csv").decodeToString().contains("phone.environment.pressure"))
+            assertEquals(1, ble.stops)
+        } finally { app.close(); Dispatchers.resetMain() }
+    }
+
+    @Test
+    fun weatherRequiresSeparateOptInAndOneAcceptedLocationPerRun() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val device = FakeSensors()
+        val platform = MemoryPlatform(device)
+        val app = AppController(platform, StandardTestDispatcher(testScheduler))
+        try {
+            runCurrent(); seed(app)
+            app.includeWeather(true)
+            assertFalse(app.state.value.weather)
+            app.includeLocation(true)
+            app.includeWeather(true)
+            app.includeLocation(false)
+            assertFalse(app.state.value.weather)
+            app.includeLocation(true)
+            app.includeWeather(true)
+            app.start(); runCurrent()
+            val phone = assertNotNull(device.sink)
+            phone.position(-1, 3.2, 1.0, 9.0, -1.0); runCurrent()
+            assertTrue(platform.requests.isEmpty())
+            platform.micros = 100_000
+            phone.position(50_000, 13.123457, -1.987654, 3.0, -1.0)
+            phone.position(70_000, 12.22, -1.1, 3.0, -1.0)
+            runCurrent()
+            assertTrue(platform.requests.single().contains("latitude=13.12&longitude=-1.99&"))
+            assertFalse(platform.requests.single().contains("13.123457"))
+            app.stop(); runCurrent()
+            val id = app.state.value.history.single().id
+            val session = CoreJson.decodeSession(platform.files.getValue("session-$id.json"))
+            val weather = session.samples.filter { it.sourceId == WEATHER }
+            assertEquals(3, weather.size)
+            assertTrue(weather.all { it.sourceTimeUs == 1_797_508_800_000_000 && it.timeUs == 100_000L })
+            val entries = ArchiveExporter.entries(session)
+            assertTrue(entries.getValue("README.txt").decodeToString().contains("CC BY 4.0"))
+            assertTrue(entries.getValue("location.csv").decodeToString().contains("weather.environment.relativeHumidity"))
+            assertFalse(app.state.value.weather)
+            app.includeLocation(true)
+            app.start(); runCurrent()
+            platform.micros = 200_000
+            device.sink!!.position(130_000, 18.1, 24.2, 1.0, -1.0); runCurrent()
+            app.stop(); runCurrent()
+            assertEquals(1, platform.requests.size)
+        } finally { app.close(); Dispatchers.resetMain() }
+    }
+
+    @Test
+    fun invalidWeatherCannotReplaceMeasurementsOrInterruptRecording() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val device = FakeSensors(1)
+        val platform = MemoryPlatform(device)
+        val app = AppController(platform, StandardTestDispatcher(testScheduler))
+        try {
+            runCurrent(); seed(app)
+            assertNull(WeatherSnapshot.parse(platform.response, platform.epochMillis() + 7_200_000L))
+            val mixed = platform.response.replace("hPa", "kPa").replace("57.0", "157.0")
+            assertEquals(1, WeatherSnapshot.parse(mixed, platform.epochMillis())!!.values.size)
+            platform.response = "<html>"
+            app.includeLocation(true); app.includeWeather(true)
+            app.start(); runCurrent()
+            platform.micros = 100_000
+            device.sink!!.position(50_000, 0.0, 0.0, 4.0, -1.0); runCurrent()
+            assertTrue(app.state.value.recording)
+            device.sink!!.pressure(90_000, 987.6)
+            device.sink!!.humidity(90_000, 50.0)
+            app.stop(); runCurrent()
+            val id = app.state.value.history.single().id
+            val session = CoreJson.decodeSession(platform.files.getValue("session-$id.json"))
+            assertTrue(session.samples.none { it.sourceId == WEATHER })
+            assertEquals(987.6, session.samples.single { it.sourceId == PHONE_AIR }.value)
+            assertTrue(session.events.any { it.kind == "WEATHER_UNAVAILABLE" })
+        } finally { app.close(); Dispatchers.resetMain() }
+    }
+
+    private class FakeSensors(private val mask: Int = 0) : PhoneSensors {
+        override fun environment() = mask
         var sink: PhoneSink? = null
         var location = false
         override fun start(location: Boolean, sink: PhoneSink): Boolean {
@@ -380,7 +537,16 @@ class AppControllerTest {
         override fun stop() { sink = null }
     }
 
-    private class MemoryPlatform(override val sensors: PhoneSensors? = null) : AppPlatform {
+    private class MemoryPlatform(override val sensors: PhoneSensors? = null, override val ble: BleTransport? = null) : AppPlatform {
+        val requests = mutableListOf<String>()
+        var response = """
+            {"current_units":{"temperature_2m":"°C","surface_pressure":"hPa","relative_humidity_2m":"%"},
+             "current":{"time":1797508800,"temperature_2m":-1.0,"surface_pressure":1004.3,"relative_humidity_2m":57.0}}
+        """.trimIndent()
+        override suspend fun fetchWeather(url: String): String {
+            requests += url
+            return response
+        }
         override val platformName = "ANDROID"
         val files = mutableMapOf<String, String>()
         var failWrites: (String) -> Boolean = { false }

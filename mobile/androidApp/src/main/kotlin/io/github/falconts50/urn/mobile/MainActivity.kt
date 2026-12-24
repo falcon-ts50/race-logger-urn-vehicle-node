@@ -10,11 +10,13 @@ import io.github.falconts50.urn.mobile.ui.UrnApp
 
 class MainActivity : ComponentActivity() {
     private lateinit var sensors: AndroidPhoneSensors
+    private lateinit var ble: AndroidBleTransport
     private val permission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         sensors.onPermissionResult()
     }
 
     override fun onStop() {
+        ble.onBackground()
         sensors.onBackground()
         super.onStop()
     }
@@ -24,7 +26,8 @@ class MainActivity : ComponentActivity() {
         sensors = AndroidPhoneSensors(this) {
             permission.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
         }
-        val platform = AndroidAppPlatform(this, sensors)
+        ble = AndroidBleTransport(this)
+        val platform = AndroidAppPlatform(this, sensors, ble)
         setContent { UrnApp(platform) }
     }
 }
