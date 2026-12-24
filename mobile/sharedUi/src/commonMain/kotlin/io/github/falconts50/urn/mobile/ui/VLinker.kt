@@ -149,13 +149,14 @@ internal class VLinker(
         status = status.copy(phase = BlePhase.RECORDING)
         job = scope.launch {
             var emptyCycles = 0
-            val due = supported.associateWith { nowUs() }.toMutableMap()
+            val due = supported.associateWith { 0L }.toMutableMap()
             while (true) {
                 val cycleStart = nowUs()
                 var answered = false
                 for (pid in supported) {
                     if (due.getValue(pid) > cycleStart) continue
-                    due[pid] = nowUs() + pid.periodMs * 1000
+                    // Keep equal-rate PIDs on the same cycle even when their replies take different times.
+                    due[pid] = cycleStart + pid.periodMs * 1000
                     val lines = exchange(pid.request) ?: return@launch
                     val value = pid.decode(lines)
                     owner.vehicle(pid, nowUs(), value)

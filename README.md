@@ -15,10 +15,10 @@
 | Equipment | What it adds | Status in 0.1.1 |
 |---|---|---|
 | **Phone only** | Accelerometer and gyroscope, with optional position and ground speed | Native iOS and Android sensor support. Physical device testing is pending |
-| **Phone + off-the-shelf OBD adapter** | Basic vehicle data, starting with ECU speed and engine RPM | Simulated data only. No specific adapter has been selected |
+| **Phone + off-the-shelf OBD adapter** | ECU speed, RPM, outside air temperature and barometric pressure | [vLinker MS over BLE](mobile/README.md#vlinker-ms-and-environment) in build 3. Physical validation pending |
 | **Phone + custom URN reader** | Passive Classical CAN and CAN FD reception, frame timestamps and additional decoded signals | Extended simulation and bench firmware. Frame reception and the phone connection are still planned |
 
-Both readers will add channels to the same recording. The adapter simulations already show what happens when the connection drops. The phone keeps recording, and only the vehicle channels have a gap.
+The phone and vLinker MS share the same recording. The adapter simulations already show what happens when the connection drops. The phone keeps recording, and only the vehicle channels have a gap.
 
 Available signals depend on the vehicle, adapter and decoder. Even with CAN FD support, the gateway may not expose transmission or ABS messages at the OBD port. Pedal data, individual wheel speeds and ABS/ESP intervention need verification for each setup.
 
@@ -29,7 +29,7 @@ Available signals depend on the vehicle, adapter and decoder. Even with CAN FD s
 3. Tap **Поделиться ZIP** (share ZIP) and transfer the archive to your computer. In a desktop build that supports mobile schema 1, choose **Recording history → Import phone ZIP**.
 4. To test a dropout, select either adapter simulation and record for 35 seconds. Vehicle readings disappear at 20 seconds and return at 30 seconds. Phone readings continue throughout.
 
-**Recording limits.** Each run lasts up to 60 seconds while the app is open. Accelerometer readings include gravity and use phone axes. Vehicle-axis calibration, long background recordings and physical adapter connections are planned. Modes marked **Тест** use synthetic data.
+**Recording limits.** Each run lasts up to 60 seconds while the app is open. Accelerometer readings include gravity and use phone axes. Vehicle-axis calibration and long background recordings are planned. Modes marked **Тест** use synthetic data.
 
 ### Custom reader and backup storage
 
@@ -67,10 +67,10 @@ The mobile app, firmware and desktop app have independent releases. This reposit
 | Оборудование | Что даёт | Состояние в версии 0.1.1 |
 |---|---|---|
 | **Только телефон** | Акселерометр, гироскоп, по желанию координаты и скорость по геопозиции | Подключены системные датчики iOS и Android. Нужна проверка на устройствах |
-| **Телефон и серийный OBD-адаптер** | Базовая телеметрия автомобиля, в первую очередь скорость по данным ЭБУ и обороты двигателя | Доступна имитация. Конкретный адаптер ещё не выбран |
+| **Телефон и серийный OBD-адаптер** | Скорость ЭБУ, обороты, наружная температура и атмосферное давление | В сборке 3 добавлен [vLinker MS по BLE](mobile/README.md#vlinker-ms-и-условия-заезда). Нужна проверка на устройстве |
 | **Телефон и собственный считыватель URN** | Пассивный приём Classical CAN и CAN FD, время получения кадров и дополнительные сигналы после декодирования | Есть имитация расширенного набора и стендовая прошивка. Приём кадров и связь с телефоном ещё предстоит реализовать |
 
-Оба считывателя будут добавлять каналы к тому же заезду. В тестовых сценариях уже можно проверить, что произойдёт при потере связи. Телефон продолжит запись, а пропуск останется только в данных автомобиля.
+Телефон и vLinker MS сохраняют данные в одном заезде. В тестовых сценариях уже можно проверить, что произойдёт при потере связи. Телефон продолжит запись, а пропуск останется только в данных автомобиля.
 
 Доступность сигналов зависит от автомобиля, адаптера и декодера. Даже при поддержке CAN FD диагностический шлюз может не передавать на разъём OBD сообщения коробки передач или ABS. Данные педалей, скорости отдельных колёс и срабатывания ABS/ESP нужно проверять для каждой конфигурации.
 
@@ -81,7 +81,7 @@ The mobile app, firmware and desktop app have independent releases. This reposit
 3. Нажми **«Поделиться ZIP»** и передай архив на компьютер. В настольной сборке с поддержкой мобильной схемы 1 выбери **«История заездов» → «Импорт ZIP с телефона»**.
 4. Для проверки разрыва связи выбери любой тестовый режим с адаптером и запиши 35 секунд. На 20-й секунде показания автомобиля исчезнут, на 30-й появятся вновь. Датчики телефона продолжат запись всё это время.
 
-**Ограничения записи.** Один заезд длится до 60 секунд при открытом приложении. Акселерометр учитывает гравитацию и измеряет ускорение в осях телефона. Калибровка по осям автомобиля, длительная фоновая запись и подключение реального считывателя пока в планах. Все режимы с пометкой **«Тест»** используют синтетические данные.
+**Ограничения записи.** Один заезд длится до 60 секунд при открытом приложении. Акселерометр учитывает гравитацию и измеряет ускорение в осях телефона. Калибровка по осям автомобиля и длительная фоновая запись пока в планах. Все режимы с пометкой **«Тест»** используют синтетические данные.
 
 ### Собственный считыватель и резервная запись
 
