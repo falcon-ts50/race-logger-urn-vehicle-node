@@ -28,13 +28,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
-import io.github.falconts50.urn.mobile.ui.BleSink
-import io.github.falconts50.urn.mobile.ui.BleTransport
+import io.github.falconts50.urn.mobile.ui.AdapterSink
+import io.github.falconts50.urn.mobile.ui.AdapterTransport
 import java.util.UUID
 
 /** A foreground-only GATT client. All session state and sink callbacks belong to the main thread. */
 @SuppressLint("MissingPermission")
-internal class AndroidBleTransport(private val activity: ComponentActivity) : BleTransport {
+internal class AndroidBleTransport(private val activity: ComponentActivity) : AdapterTransport {
     private val main = Handler(Looper.getMainLooper())
     private val permissions = if (Build.VERSION.SDK_INT >= 31) {
         arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
@@ -52,7 +52,7 @@ internal class AndroidBleTransport(private val activity: ComponentActivity) : Bl
 
     private fun permitted() = permissions.all { activity.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
-    override fun scan(sink: BleSink) {
+    override fun scan(sink: AdapterSink) {
         stop()
         session = Session(sink)
         if (permissionPending) return
@@ -72,7 +72,7 @@ internal class AndroidBleTransport(private val activity: ComponentActivity) : Bl
         previous?.close()
     }
 
-    private inner class Session(private val sink: BleSink) : BluetoothGattCallback() {
+    private inner class Session(private val sink: AdapterSink) : BluetoothGattCallback() {
         private val devices = mutableMapOf<String, BluetoothDevice>()
         private var scanner: BluetoothLeScanner? = null
         private var watchingRadio = false

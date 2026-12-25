@@ -5,7 +5,9 @@ interface AppPlatform {
     /** Must be IOS or ANDROID; used in the portable capture manifest. */
     val platformName: String
     val sensors: PhoneSensors? get() = null
-    val ble: BleTransport? get() = null
+    val ble: AdapterTransport? get() = null
+    val mfi: AdapterTransport? get() = null
+    val mfiSigningWarning: String? get() = null
     suspend fun fetchWeather(url: String): String? = null
     fun newId(): String
     fun epochMillis(): Long

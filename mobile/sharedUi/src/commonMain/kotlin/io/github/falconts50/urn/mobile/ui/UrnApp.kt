@@ -39,7 +39,7 @@ fun UrnApp(platform: AppPlatform) {
     )) {
         Scaffold(
             containerColor = Background,
-            topBar = { BrandHeader(state.device, state.ble?.phase) },
+            topBar = { BrandHeader(state.device, state.adapter.phase) },
             bottomBar = {
                 Column(Modifier.fillMaxWidth().background(Surface)) {
                     if (screen == Screen.RECORD && !state.loading) {
@@ -75,7 +75,7 @@ fun UrnApp(platform: AppPlatform) {
                             Screen.PROFILES -> ProfilesScreen(state, controller)
                             Screen.HISTORY -> HistoryScreen(state, controller)
                         }
-                        Text("Версия 0.1.1 (3) · ${platform.platformName}",
+                        Text("Версия 0.1.1 (4) · ${platform.platformName}",
                             style = MaterialTheme.typography.labelSmall, color = Muted,
                             modifier = Modifier.align(Alignment.CenterHorizontally).padding(vertical = 8.dp))
                     }
@@ -86,13 +86,13 @@ fun UrnApp(platform: AppPlatform) {
 }
 
 @Composable
-private fun BrandHeader(device: Boolean, phase: BlePhase?) {
+private fun BrandHeader(device: Boolean, phase: AdapterPhase) {
     Column(Modifier.fillMaxWidth().background(Background).statusBarsPadding().padding(20.dp, 12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Race Logger URN", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         val source = when {
             !device -> "ИМИТАЦИЯ · ТЕСТОВЫЕ ДАННЫЕ"
-            phase == BlePhase.READY || phase == BlePhase.RECORDING -> "ТЕЛЕФОН + vLinker MS"
+            phase == AdapterPhase.READY || phase == AdapterPhase.RECORDING -> "ТЕЛЕФОН + vLinker MS"
             else -> "ДАТЧИКИ ТЕЛЕФОНА"
         }
         Text(source, color = if (device) Accent else TestAmber, style = MaterialTheme.typography.labelMedium,
@@ -130,7 +130,7 @@ private fun RecordScreen(state: AppState, controller: AppController, openProfile
                 Text("Передадим координаты с округлением до 0,01°. Расчётные температура, влажность и давление попадут в ZIP.",
                     color = Muted, style = MaterialTheme.typography.bodySmall)
             }
-            state.ble?.let { BleControls(it, enabled, state.recording, controller) }
+            AdapterControls(state.adapter, enabled, state.recording, controller)
         } else {
             Text(scenarioDescription(state.scenario), color = Muted, style = MaterialTheme.typography.bodyMedium)
             Text("Все данные синтетические. В этом режиме датчики и Bluetooth выключены.",
@@ -192,31 +192,45 @@ private fun RecordScreen(state: AppState, controller: AppController, openProfile
 }
 
 @Composable
-private fun BleControls(ble: BleStatus, enabled: Boolean, recording: Boolean, controller: AppController) {
-    if (recording && ble.phase == BlePhase.IDLE) return
+private fun AdapterControls(link: AdapterStatus, enabled: Boolean, recording: Boolean, controller: AppController) {
+    if (controller.adapterModes.isEmpty() || (recording && link.phase == AdapterPhase.IDLE)) return
     HorizontalDivider(color = Color(0xFF263646))
-    val message = when (ble.phase) {
-        BlePhase.IDLE -> "По желанию подключите vLinker MS в режиме BLE. При выборе устройства начнётся проверка параметров ЭБУ."
-        BlePhase.SCANNING -> if (ble.devices.isEmpty()) "Ищем vLinker MS…" else "Выберите адаптер для проверки ЭБУ"
-        BlePhase.CONNECTING -> "Подключаемся к vLinker MS…"
-        BlePhase.PROBING -> "Проверяем обороты, скорость, температуру и давление воздуха…"
-        BlePhase.READY, BlePhase.RECORDING -> "vLinker MS · BLE\n" + ble.message
-        BlePhase.FAILED -> ble.message + if (recording) " Запись с телефона продолжается." else ""
+    val retry = link.phase == AdapterPhase.IDLE || link.phase == AdapterPhase.FAILED
+    val message = when (link.phase) {
+        AdapterPhase.IDLE -> "Адаптер необязателен. При выборе устройства начнётся проверка параметров ЭБУ."
+        AdapterPhase.SCANNING -> when {
+            link.devices.isNotEmpty() -> "Выберите адаптер для проверки ЭБУ"
+            link.mode == AdapterMode.MFI -> "Ждём vLinker MS, подключённый в настройках Bluetooth iPhone…"
+            else -> "Ищем vLinker MS по BLE…"
+        }
+        AdapterPhase.CONNECTING -> "Подключаемся к vLinker MS…"
+        AdapterPhase.PROBING -> "Проверяем обороты, скорость, температуру и давление воздуха…"
+        AdapterPhase.READY, AdapterPhase.RECORDING -> link.message
+        AdapterPhase.FAILED -> link.message + if (recording) " Запись с телефона продолжается." else ""
     }
-    Text(message, color = if (ble.phase == BlePhase.FAILED) TestAmber else Muted, style = MaterialTheme.typography.bodyMedium)
+    val title = link.mode?.let { "vLinker MS · ${it.label}" } ?: "vLinker MS"
+    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+    Text(message, color = if (link.phase == AdapterPhase.FAILED) TestAmber else Muted, style = MaterialTheme.typography.bodyMedium)
     if (recording) return
-    if (ble.phase == BlePhase.IDLE || ble.phase == BlePhase.FAILED) {
-        OutlinedButton(onClick = controller::scanBle, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
-            Text("Найти vLinker MS по BLE")
+    if (retry) {
+        if (AdapterMode.MFI in controller.adapterModes) {
+            Text("Для MFi сначала подключите адаптер в настройках Bluetooth iPhone. Для BLE нужен режим BLE+BT.",
+                color = Muted, style = MaterialTheme.typography.bodySmall)
+            controller.mfiSigningWarning?.let { Text(it, color = TestAmber, style = MaterialTheme.typography.bodySmall) }
+        }
+        controller.adapterModes.forEach { mode ->
+            OutlinedButton(onClick = { controller.scanAdapter(mode) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+                Text("Найти vLinker MS по ${mode.label}")
+            }
         }
     }
-    ble.devices.forEach { (id, name) ->
-        OutlinedButton(onClick = { controller.connectBle(id) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+    link.devices.forEach { (id, name) ->
+        OutlinedButton(onClick = { controller.connectAdapter(id) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
             Text(name)
         }
     }
-    if (ble.phase != BlePhase.IDLE) TextButton(onClick = controller::disconnectBle, enabled = enabled) {
-        Text(if (ble.phase == BlePhase.READY) "Отключить адаптер" else "Оставить только телефон")
+    if (link.phase != AdapterPhase.IDLE) TextButton(onClick = controller::disconnectAdapter, enabled = enabled) {
+        Text(if (link.phase == AdapterPhase.READY) "Отключить адаптер" else "Оставить только телефон")
     }
 }
 
@@ -229,12 +243,12 @@ private fun CaptureButton(state: AppState, controller: AppController) {
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF8C86), contentColor = Background),
             modifier = Modifier.fillMaxWidth()) { Text(if (state.busy) "Завершаем…" else "Остановить и сохранить") }
         else -> Button(onClick = controller::start,
-            enabled = state.storageReady && !state.busy && state.catalog.selectedMetadata() != null && state.ble?.canStart != false,
+            enabled = state.storageReady && !state.busy && state.catalog.selectedMetadata() != null && state.adapter.canStart,
             modifier = Modifier.fillMaxWidth()) {
             Text(when {
                 state.busy -> "Подготавливаем…"
                 !state.device -> "Начать тестовую запись"
-                state.ble?.phase == BlePhase.READY -> "Начать запись с vLinker MS"
+                state.adapter.phase == AdapterPhase.READY -> "Начать запись с vLinker MS"
                 else -> "Начать запись"
             })
         }
@@ -334,7 +348,7 @@ private fun HistoryScreen(state: AppState, controller: AppController) {
             Text(item.car, style = MaterialTheme.typography.bodyMedium)
             item.tyreModel?.let { Text("Шины · $it", color = Muted) }
             Text(item.timestamp, color = Muted, style = MaterialTheme.typography.bodySmall)
-            val source = if (item.obdRates.isEmpty()) scenarioTitle(item.scenario) else "Телефон + vLinker MS"
+            val source = item.adapterMode?.let { "Телефон + vLinker MS · ${it.label}" } ?: scenarioTitle(item.scenario)
             Text("$source · ${item.sampleCount} отсчётов", color = Muted,
                 style = MaterialTheme.typography.bodySmall)
             if (item.obdRates.isNotEmpty()) {

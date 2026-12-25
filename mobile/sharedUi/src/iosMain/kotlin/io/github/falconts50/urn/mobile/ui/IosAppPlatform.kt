@@ -9,6 +9,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import platform.Foundation.NSBundle
 import platform.Foundation.NSData
 import platform.Foundation.NSDate
 import platform.Foundation.NSDateFormatter
@@ -42,10 +43,15 @@ import kotlin.coroutines.resume
 
 class IosAppPlatform(
     override val sensors: PhoneSensors,
-    override val ble: BleTransport,
+    override val ble: AdapterTransport,
+    override val mfi: AdapterTransport,
     private val presenter: () -> UIViewController?,
 ) : AppPlatform {
     override val platformName: String = "IOS"
+    override val mfiSigningWarning: String? = NSBundle.mainBundle.bundleIdentifier?.let { actual ->
+        if (actual == "io.github.falconts50.urn.mobile") null
+        else "После подписи Bundle ID — $actual. Для MFi у Vgate зарегистрирован io.github.falconts50.urn.mobile."
+    }
     private val storageMutex = Mutex()
     private val documents: String =
         NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, true).first() as String

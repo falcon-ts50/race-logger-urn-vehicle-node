@@ -24,7 +24,7 @@ import kotlinx.coroutines.withContext
 class AndroidAppPlatform(
     private val context: Context,
     override val sensors: PhoneSensors,
-    override val ble: BleTransport,
+    override val ble: AdapterTransport,
 ) : AppPlatform {
     override val platformName: String = "ANDROID"
     private val storageMutex = Mutex()

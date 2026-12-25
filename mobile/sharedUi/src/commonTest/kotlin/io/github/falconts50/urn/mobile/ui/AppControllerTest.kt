@@ -372,19 +372,19 @@ class AppControllerTest {
     @Test
     fun bleCaptureKeepsPhoneAndAdapterMeasurementsSeparateThroughDropoutAndExport() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-        val ble = TestBle()
+        val ble = TestTransport()
         val device = FakeSensors(7)
         val platform = MemoryPlatform(device, ble)
         val app = AppController(platform, StandardTestDispatcher(testScheduler))
         try {
             runCurrent(); seed(app)
-            app.scanBle()
+            app.scanAdapter(AdapterMode.BLE)
             app.start(); runCurrent()
             assertFalse(app.state.value.recording)
             ble.sink.found("private-id", "vLinker MS-B")
-            app.connectBle("private-id")
+            app.connectAdapter("private-id")
             probe(ble, temp = "41462A", pressure = "413365")
-            assertEquals(BlePhase.READY, app.state.value.ble?.phase)
+            assertEquals(AdapterPhase.READY, app.state.value.adapter.phase)
             app.start(); runCurrent()
             assertEquals(0, app.state.value.sampleCount)
             val phone = assertNotNull(device.sink)
@@ -412,7 +412,7 @@ class AppControllerTest {
             answer("010C", "410C0FA0")
             answer("010D", "410D00")
             assertEquals(2, ble.commands.count { it == "0133" }) // Probe and first cycle only.
-            app.disconnectBle()
+            app.disconnectAdapter()
             assertEquals(0, ble.stops)
             ble.sink.failed("radio off")
             ble.sink.received("410C0000\r>")
@@ -425,6 +425,7 @@ class AppControllerTest {
             platform.micros = 1_000_000
             app.stop(); runCurrent()
             val item = app.state.value.history.single()
+            assertEquals(AdapterMode.BLE, item.adapterMode)
             assertEquals(4, item.obdRates.size)
             assertTrue(item.obdRates.any { it.contains("3 Гц") })
             val json = platform.files.getValue("session-" + item.id + ".json")
@@ -449,6 +450,58 @@ class AppControllerTest {
             assertTrue(zip.getValue("vehicle.csv").decodeToString().contains("adapter.environment.pressure"))
             assertTrue(zip.getValue("motion.csv").decodeToString().contains("phone.environment.pressure"))
             assertEquals(1, ble.stops)
+        } finally { app.close(); Dispatchers.resetMain() }
+    }
+
+    @Test
+    fun mfiCaptureKeepsSourceAndTimingAcrossDisconnectAndExport() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val mfi = TestTransport()
+        val ble = TestTransport()
+        val phone = FakeSensors()
+        val platform = MemoryPlatform(phone, ble, mfi)
+        val app = AppController(platform, StandardTestDispatcher(testScheduler))
+        try {
+            runCurrent(); seed(app)
+            assertEquals(setOf(AdapterMode.BLE, AdapterMode.MFI), app.adapterModes)
+            app.scanAdapter(AdapterMode.MFI)
+            mfi.sink.found("private-id", "vLinker MS")
+            app.connectAdapter("private-id")
+            probe(mfi)
+            app.start(); runCurrent()
+            app.scanAdapter(AdapterMode.BLE)
+            assertEquals(AdapterPhase.RECORDING, app.state.value.adapter.phase)
+            assertEquals(AdapterMode.MFI, app.state.value.adapter.mode)
+            assertEquals("010C", mfi.commands.last())
+            platform.micros = 10_000
+            mfi.sink.received("410C0FA0\r>")
+            runCurrent()
+            platform.micros = 20_000
+            mfi.sink.failed("MFi disconnected")
+            mfi.sink.received("410D48\r>")
+            platform.micros = 40_000
+            phone.sink!!.acceleration(30_000, 0.1, 0.2, 9.8)
+            runCurrent()
+            assertTrue(app.state.value.recording)
+            assertTrue(ble.commands.isEmpty())
+            app.stop(); runCurrent()
+            val item = app.state.value.history.single()
+            assertEquals(AdapterMode.MFI, item.adapterMode)
+            val json = platform.files.getValue("session-" + item.id + ".json")
+            assertFalse(json.contains("private-id"))
+            val session = CoreJson.decodeSession(json)
+            assertEquals("OBD_MFI", session.manifest.sources.single { it.id == ADAPTER }.kind)
+            val rpm = session.samples.single { it.sourceId == ADAPTER }
+            assertEquals(1000.0, rpm.value)
+            assertEquals(10_000L, rpm.timeUs)
+            assertEquals(10_000L, rpm.receivedTimeUs)
+            assertEquals(3, session.samples.count { it.sourceId == "motion" })
+            assertTrue(session.events.any { it.sourceId == ADAPTER && it.state == AcquisitionState.DISCONNECTED })
+            val zip = ArchiveExporter.entries(session)
+            assertTrue(zip.getValue("vehicle.csv").decodeToString().contains("adapter.engine.rpm"))
+            assertTrue(zip.getValue("README.txt").decodeToString().contains("OBD timestamps"))
+            assertTrue(zip.getValue("manifest.json").decodeToString().contains("OBD_MFI"))
+            assertEquals(1, mfi.stops)
         } finally { app.close(); Dispatchers.resetMain() }
     }
 
@@ -537,7 +590,11 @@ class AppControllerTest {
         override fun stop() { sink = null }
     }
 
-    private class MemoryPlatform(override val sensors: PhoneSensors? = null, override val ble: BleTransport? = null) : AppPlatform {
+    private class MemoryPlatform(
+        override val sensors: PhoneSensors? = null,
+        override val ble: AdapterTransport? = null,
+        override val mfi: AdapterTransport? = null,
+    ) : AppPlatform {
         val requests = mutableListOf<String>()
         var response = """
             {"current_units":{"temperature_2m":"°C","surface_pressure":"hPa","relative_humidity_2m":"%"},
@@ -547,7 +604,7 @@ class AppControllerTest {
             requests += url
             return response
         }
-        override val platformName = "ANDROID"
+        override val platformName = if (mfi != null) "IOS" else "ANDROID"
         val files = mutableMapOf<String, String>()
         var failWrites: (String) -> Boolean = { false }
         var micros = 0L

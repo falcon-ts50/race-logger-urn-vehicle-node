@@ -63,6 +63,7 @@ internal class PhoneCapture(
     private val pids: List<ObdPid> = emptyList(),
     environmentMask: Int = 0,
     private val withWeather: Boolean = false,
+    adapterMode: AdapterMode? = null,
 ) : MobileRecorder {
     private val localAir = AirSignal.entries.filter { it.bit and environmentMask != 0 }
     private val monotonic = if (platform == RecorderPlatform.IOS) "system-uptime" else "elapsed-realtime"
@@ -70,7 +71,10 @@ internal class PhoneCapture(
     private val sources = buildList {
         add(SourceDescriptor("motion", "PHONE_MOTION", "Датчики телефона", monotonic, false, "native-1"))
         if (withLocation) add(SourceDescriptor("location", "PHONE_LOCATION", "Геопозиция", locationClock, false, "native-1"))
-        if (pids.isNotEmpty()) add(SourceDescriptor(ADAPTER, "OBD_BLE", "vLinker MS", monotonic, false, "vlinker-ms-1"))
+        if (pids.isNotEmpty()) {
+            val mode = requireNotNull(adapterMode)
+            add(SourceDescriptor(ADAPTER, mode.sourceKind, "vLinker MS · ${mode.label}", monotonic, false, "vlinker-ms-1"))
+        }
         if (localAir.isNotEmpty()) add(SourceDescriptor(PHONE_AIR, "PHONE_ENVIRONMENT", "У телефона", monotonic, false, "native-1"))
         if (withWeather) add(SourceDescriptor(WEATHER, "WEATHER_MODEL", "Open-Meteo", "unix-epoch", false, "current-1"))
     }

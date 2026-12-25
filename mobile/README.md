@@ -17,14 +17,17 @@ In **0.1.1**, the phone manages vehicle and track profiles, runs the recording, 
 | Equipment | Channels | What you can test now |
 |---|---|---|
 | Phone | Accelerometer, gyroscope and optional location | Native iOS and Android sensors. Testing on physical devices is pending |
-| Phone + vLinker MS | Engine RPM, ECU speed, ambient temperature and barometric pressure when supported | Experimental BLE in build 3. Physical validation pending |
+| Phone + vLinker MS | Engine RPM, ECU speed, ambient temperature and barometric pressure when supported | BLE on iOS and Android. Experimental MFi on iPhone from build 4. Hardware testing pending |
 | Phone + custom URN reader | Passive Classical CAN and CAN FD reception, additional channels after decoding | Extended simulation. Physical reader connectivity is still planned |
 
 ### vLinker MS and environment
 
-Build 3 is an experimental foreground driver. For a first check, use a test bench or a parked vehicle. Select **Датчики телефона** and tap **Найти vLinker MS по BLE**. If the adapter only offers MFi, use VgateFwUpdater to select BLE+BT and cycle adapter power as described by Vgate for [iOS](https://forum.vgatemall.com/showthread.php?tid=6621) and [Android](https://forum.vgatemall.com/showthread.php?tid=6622). Close other adapter apps.
+The [first test release](https://github.com/falcon-ts50/race-logger-urn-vehicle-node/releases/tag/mobile-v0.1.1-test.1) is **0.1.1 (3)** and connects to the adapter over BLE only. For MFi, use **0.1.1 (4)** on iPhone. Start on a bench or in a parked vehicle. Close other apps using the adapter and select **Датчики телефона**.
 
-Select the device to start standard OBD Mode 01 read requests. Check which channels respond, then tap **Начать запись с vLinker MS**. After stopping, **Заезды** shows valid samples per second over the whole run, including gaps. The phone keeps recording if BLE drops. Reconnect before the next run. MFi, multi-ECU polling and vehicle-specific diagnostics are out of scope for this build.
+- **MFi on iPhone.** Set the adapter to MFi mode. Connect `vLinker MS XXXXX` in **Settings → Bluetooth**, then tap **Найти vLinker MS по MFi**. The app lists connected accessories offering `com.vgatemall`. After local signing, check that the bundle ID is still `io.github.falconts50.urn.mobile`.
+- **BLE on iPhone or Android.** If the adapter is set to MFi, switch to BLE+BT in VgateFwUpdater and cycle its power following Vgate’s instructions for [iOS](https://forum.vgatemall.com/showthread.php?tid=6621) or [Android](https://forum.vgatemall.com/showthread.php?tid=6622). Tap **Найти vLinker MS по BLE**.
+
+Select the device to start standard OBD Mode 01 read requests. Check which channels respond, then tap **Начать запись с vLinker MS**. After stopping, **Заезды** shows the connection mode and valid samples per second over the whole run, including gaps. If the adapter disconnects, phone recording continues. Use a separate run for each mode and reconnect before starting. Multi-ECU polling and vehicle-specific diagnostics remain out of scope.
 
 The phone records local pressure when available. Android also checks for actual ambient temperature and relative humidity sensors. Inside a vehicle these sensors may describe cabin conditions. To add model estimates of outside air temperature, relative humidity and surface pressure, enable location and separately opt into weather for that run. One request sends the first valid position rounded to 0.01° to [Open-Meteo](https://open-meteo.com/). Full location samples stay in the local recording and exported ZIP. The free endpoint is for [non-commercial use](https://open-meteo.com/en/terms). Data by Open-Meteo, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Recording works offline.
 
@@ -113,7 +116,7 @@ Export recordings you want to keep before uninstalling the app. Uninstalling may
 
 ### Next steps
 
-Measure actual sample rates and clock behaviour on physical phones, calibrate the vehicle axes and support longer sessions with queued disk writes. Verify the vLinker MS channels and BLE timing on real hardware. The custom reader will extend this setup as described in [ADR 0003](../docs/decisions/0003-phone-recorder.md).
+Measure actual sample rates and clock behaviour on physical phones, calibrate the vehicle axes and support longer sessions with queued disk writes. Verify the vLinker MS channels and compare BLE and MFi timing on real hardware. The custom reader will extend this setup as described in [ADR 0003](../docs/decisions/0003-phone-recorder.md).
 
 ## Русский
 
@@ -126,19 +129,22 @@ Measure actual sample rates and clock behaviour on physical phones, calibrate th
 | Оборудование | Каналы | Что можно проверить сейчас |
 |---|---|---|
 | Телефон | Акселерометр и гироскоп, по выбору геопозиция | В приложении подключены датчики iOS и Android. Нужна проверка на устройствах |
-| Телефон и vLinker MS | Обороты, скорость ЭБУ, наружная температура и атмосферное давление при поддержке ЭБУ | Экспериментальный BLE в сборке 3. Нужна проверка на устройстве |
+| Телефон и vLinker MS | Обороты, скорость ЭБУ, наружная температура и атмосферное давление при поддержке ЭБУ | BLE на iOS и Android. Сборка 4 добавляет экспериментальный MFi на iPhone. Нужна проверка на устройстве |
 | Телефон и модуль URN | Пассивный приём Classical CAN и CAN FD, дополнительные каналы после декодирования | Имитация расширенного набора. Связь с физическим модулем ещё в разработке |
 
 ### vLinker MS и условия заезда
 
-Сборка 3 добавляет экспериментальный драйвер BLE. Первую проверку проводи на стенде или в неподвижной машине.
+В [первом тестовом релизе](https://github.com/falcon-ts50/race-logger-urn-vehicle-node/releases/tag/mobile-v0.1.1-test.1) **0.1.1 (3)** доступен только BLE. Для MFi нужна сборка **0.1.1 (4)** на iPhone. Начни со стенда или неподвижной машины. Закрой другие приложения, использующие адаптер, и выбери **«Датчики телефона»**.
 
-1. Если адаптер работает в режиме MFi, выбери BLE+BT в VgateFwUpdater и перезапусти питание адаптера по инструкции Vgate для [iOS](https://forum.vgatemall.com/showthread.php?tid=6621) или [Android](https://forum.vgatemall.com/showthread.php?tid=6622). Закрой другие приложения, подключённые к адаптеру.
-2. Выбери **«Датчики телефона» → «Найти vLinker MS по BLE»**. Разреши Bluetooth и выбери своё устройство. При выборе начинаются диагностические запросы на чтение. Включи зажигание для ответа ЭБУ. Дождись списка доступных каналов.
-3. Нажми **«Начать запись с vLinker MS»**. Проверь показания. Выключи Bluetooth для проверки обрыва. Телефон должен продолжить запись, показания ЭБУ станут недоступны. После остановки в разделе **«Заезды»** сверь число отсчётов и среднюю частоту за весь заезд, включая пропуски. Перед следующим заездом подключись заново.
+- **MFi на iPhone.** Переведи адаптер в режим MFi. Подключи `vLinker MS XXXXX` в **«Настройки» → Bluetooth**, затем нажми **«Найти vLinker MS по MFi»**. Приложение покажет подключённые адаптеры с протоколом `com.vgatemall`. После локальной подписи проверь, что Bundle ID остался `io.github.falconts50.urn.mobile`.
+- **BLE на iPhone и Android.** Если адаптер работает в режиме MFi, выбери BLE+BT в VgateFwUpdater и перезапусти питание по инструкции Vgate для [iOS](https://forum.vgatemall.com/showthread.php?tid=6621) или [Android](https://forum.vgatemall.com/showthread.php?tid=6622). Нажми **«Найти vLinker MS по BLE»**.
+
+1. Включи зажигание и выбери устройство. Начнутся диагностические запросы на чтение. Дождись списка доступных каналов.
+2. Нажми **«Начать запись с vLinker MS»**. Проверь показания. При потере связи телефон должен продолжить запись. После остановки в разделе **«Заезды»** сверь режим, число отсчётов и среднюю частоту за весь заезд, включая пропуски.
+3. Для сравнения BLE и MFi подключись заново и запиши отдельный заезд в другом режиме. Одновременно два подключения не используются.
 4. Для сравнения условий запиши заезд с геопозицией и отдельной галочкой погоды. Затем проверь режим без сети и без геопозиции. Датчики телефона и адаптера работают автономно.
 
-Телефон записывает доступные показания барометра. На Android дополнительно проверяется наличие датчиков температуры окружающего воздуха и относительной влажности. Внутри машины они могут отражать условия в салоне. Температуру воздуха на улице и атмосферное давление запрашиваем у ЭБУ отдельно. Получение влажности из автомобиля, MFi и одновременный опрос нескольких блоков пока не реализованы.
+Телефон записывает доступные показания барометра. На Android дополнительно проверяется наличие датчиков температуры окружающего воздуха и относительной влажности. Внутри машины они могут отражать условия в салоне. Температуру воздуха на улице и атмосферное давление запрашиваем у ЭБУ отдельно. Получение влажности из автомобиля и одновременный опрос нескольких блоков пока не реализованы.
 
 С твоего согласия приложение один раз за заезд передаёт [Open-Meteo](https://open-meteo.com/) первые принятые координаты с округлением до 0,01°. Точные координаты остаются в записи и ZIP. Погодная модель даёт температуру, относительную влажность и давление у поверхности. Параметры запроса и [условия использования](https://open-meteo.com/en/terms) рассчитаны на некоммерческое применение. Данные Open-Meteo доступны по [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
@@ -227,4 +233,4 @@ python3 tools/check_mobile_archive.py mobile/core/build/fixtures/*.zip
 
 ### Следующий этап
 
-Проверить реальные частоты и временные шкалы на устройствах, откалибровать оси автомобиля и перейти к длительной записи с дисковой очередью. Проверить каждый канал и задержки BLE с реальным vLinker MS. Собственный модуль расширяет набор источников по [ADR 0003](../docs/decisions/0003-phone-recorder.md).
+Проверить реальные частоты и временные шкалы на устройствах, откалибровать оси автомобиля и перейти к длительной записи с дисковой очередью. Проверить каждый канал и сравнить задержки BLE и MFi с реальным vLinker MS. Собственный модуль расширяет набор источников по [ADR 0003](../docs/decisions/0003-phone-recorder.md).

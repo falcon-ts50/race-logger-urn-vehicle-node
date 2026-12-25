@@ -9,31 +9,38 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** Main-thread transport. ready() follows notification subscription. stop() is silent. */
-interface BleTransport {
-    fun scan(sink: BleSink)
+/** Main-thread transport. ready() means that both directions are open. stop() is silent. */
+interface AdapterTransport {
+    fun scan(sink: AdapterSink)
     fun connect(id: String)
     fun write(value: String): Boolean
     fun stop()
 }
 
 /** A distinct callback object per scan keeps late native notifications out of later runs. */
-class BleSink internal constructor(private val client: VLinker) {
+class AdapterSink internal constructor(private val client: VLinker) {
     internal var active = true
     fun found(id: String, name: String): Boolean = active && client.found(id, name)
+    fun lost(id: String) { if (active) client.lost(id) }
     fun ready() { if (active) client.ready() }
     fun received(value: String) { if (active) client.received(value) }
     fun failed(message: String) { if (active) client.fail(message) }
 }
 
-enum class BlePhase { IDLE, SCANNING, CONNECTING, PROBING, READY, RECORDING, FAILED }
+enum class AdapterMode(val label: String, val sourceKind: String) {
+    BLE("BLE", "OBD_BLE"),
+    MFI("MFi", "OBD_MFI"),
+}
 
-data class BleStatus(
-    val phase: BlePhase = BlePhase.IDLE,
+enum class AdapterPhase { IDLE, SCANNING, CONNECTING, PROBING, READY, RECORDING, FAILED }
+
+data class AdapterStatus(
+    val phase: AdapterPhase = AdapterPhase.IDLE,
+    val mode: AdapterMode? = null,
     val devices: Map<String, String> = emptyMap(),
     val message: String = "",
 ) {
-    val canStart: Boolean get() = phase == BlePhase.IDLE || phase == BlePhase.READY
+    val canStart: Boolean get() = phase == AdapterPhase.IDLE || phase == AdapterPhase.READY
 }
 
 internal const val ADAPTER = "vehicle-adapter"
@@ -67,14 +74,16 @@ internal enum class ObdPid(val request: String, semantic: String, label: String,
 }
 
 internal class VLinker(
-    private val transport: BleTransport,
+    private val transports: Map<AdapterMode, AdapterTransport>,
     private val scope: CoroutineScope,
     private val nowUs: () -> Long,
-    private val changed: (BleStatus) -> Unit,
+    private val changed: (AdapterStatus) -> Unit,
 ) {
-    private var status = BleStatus()
+    val modes: Set<AdapterMode> get() = transports.keys
+    private var transport: AdapterTransport? = null
+    private var status = AdapterStatus()
         set(value) { field = value; changed(value) }
-    private var sink: BleSink? = null
+    private var sink: AdapterSink? = null
     private var job: Job? = null
     private var pending: CompletableDeferred<String>? = null
     private val buffer = StringBuilder()
@@ -82,17 +91,23 @@ internal class VLinker(
     var supported = emptyList<ObdPid>()
         private set
 
-    fun scan() {
+    fun scan(mode: AdapterMode) {
+        val selected = transports[mode] ?: return
         stop()
-        status = BleStatus(BlePhase.SCANNING)
-        job = deadline(30_000, "Поиск завершён. Проверьте режим BLE адаптера и повторите поиск.")
-        val callback = BleSink(this)
+        transport = selected
+        status = AdapterStatus(AdapterPhase.SCANNING, mode)
+        val timeoutMessage = when (mode) {
+            AdapterMode.BLE -> "Поиск завершён. Проверьте режим BLE адаптера и повторите поиск."
+            AdapterMode.MFI -> "Проверьте режим MFi и подключите vLinker MS в настройках Bluetooth iPhone. Повторите поиск."
+        }
+        job = deadline(30_000, timeoutMessage)
+        val callback = AdapterSink(this)
         sink = callback
-        transport.scan(callback)
+        selected.scan(callback)
     }
 
     fun found(id: String, name: String): Boolean {
-        if (status.phase != BlePhase.SCANNING || id.isBlank()) return false
+        if (status.phase != AdapterPhase.SCANNING || id.isBlank()) return false
         if (!name.filter { it.isLetterOrDigit() }.startsWith("vlinkerms", ignoreCase = true)) return false
         if (id !in status.devices) {
             if (status.devices.size >= 16) return false
@@ -102,20 +117,26 @@ internal class VLinker(
         return true
     }
 
+    fun lost(id: String) {
+        if (status.phase == AdapterPhase.SCANNING && id in status.devices) {
+            status = status.copy(devices = status.devices - id)
+        }
+    }
+
     fun connect(id: String) {
-        if (status.phase != BlePhase.SCANNING || id !in status.devices) return
+        if (status.phase != AdapterPhase.SCANNING || id !in status.devices) return
         job?.cancel()
-        status = BleStatus(BlePhase.CONNECTING)
+        status = status.copy(phase = AdapterPhase.CONNECTING, devices = emptyMap())
         job = deadline(15_000, "Не удалось подключиться к vLinker MS за 15 секунд.")
-        transport.connect(id)
+        transport?.connect(id)
     }
 
     private fun deadline(ms: Long, reason: String) = scope.launch { delay(ms); fail(reason) }
 
     fun ready() {
-        if (status.phase != BlePhase.CONNECTING) return
+        if (status.phase != AdapterPhase.CONNECTING) return
         job?.cancel()
-        status = BleStatus(BlePhase.PROBING)
+        status = status.copy(phase = AdapterPhase.PROBING)
         job = scope.launch {
             // MIC3X2X DS 2.3.20 Appendix A. Try CAN first with auto-search, without saving a protocol.
             for (command in listOf("ATD", "ATE0", "ATL0", "ATS0", "ATH0", "ATM0", "ATCAF1", "ATTPA6")) {
@@ -135,18 +156,18 @@ internal class VLinker(
                 return@launch
             }
             supported = verified
-            status = BleStatus(BlePhase.READY, message = verified.joinToString(" · ") { it.channel.label })
+            status = status.copy(phase = AdapterPhase.READY, message = verified.joinToString(" · ") { it.channel.label })
         }
     }
 
     fun start(owner: PhoneCapture) {
-        if (status.phase != BlePhase.READY) {
+        if (status.phase != AdapterPhase.READY) {
             // The link can drop while the controller is committing its first checkpoint.
             owner.adapterLost(nowUs())
             return
         }
         capture = owner
-        status = status.copy(phase = BlePhase.RECORDING)
+        status = status.copy(phase = AdapterPhase.RECORDING)
         job = scope.launch {
             var emptyCycles = 0
             val due = supported.associateWith { 0L }.toMutableMap()
@@ -176,15 +197,19 @@ internal class VLinker(
     private suspend fun exchange(command: String, timeoutMs: Long = 3_000): List<String>? {
         val reply = CompletableDeferred<String>()
         pending = reply
-        if (!transport.write(command + "\r")) {
-            fail("Не удалось передать запрос $command по BLE.")
+        if (transport?.write(command + "\r") != true) {
+            if (pending !== reply) return null // The native transport already signalled failure.
+            fail("Не удалось передать запрос $command по ${status.mode?.label}.")
             return null
         }
         val raw = withTimeoutOrNull(timeoutMs) { reply.await() }
         pending = null
         if (raw == null) {
             // A late prompt cannot be safely matched to another request on this connection.
-            fail("Нет ответа на $command. Проверьте питание адаптера и зажигание.")
+            val hint = if (command == "ATD" && status.mode == AdapterMode.MFI)
+                "Канал MFi открыт, но адаптер не подтвердил первую команду. Закройте другие OBD-приложения."
+                else "Проверьте питание адаптера и зажигание."
+            fail("Нет ответа на $command. $hint")
             return null
         }
         return raw.lineSequence().map {
@@ -207,10 +232,10 @@ internal class VLinker(
 
     fun fail(message: String) {
         capture?.adapterLost(nowUs())
-        stop(BleStatus(BlePhase.FAILED, message = message))
+        stop(AdapterStatus(AdapterPhase.FAILED, status.mode, message = message))
     }
 
-    fun stop(next: BleStatus = BleStatus()) {
+    fun stop(next: AdapterStatus = AdapterStatus()) {
         val active = sink
         active?.active = false
         sink = null
@@ -220,7 +245,8 @@ internal class VLinker(
         buffer.clear()
         capture = null
         supported = emptyList()
-        if (active != null) transport.stop()
+        transport?.stop()
+        transport = null
         status = next
     }
 }
