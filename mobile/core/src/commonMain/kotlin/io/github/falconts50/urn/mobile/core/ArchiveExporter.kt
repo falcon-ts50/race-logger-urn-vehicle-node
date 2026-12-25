@@ -45,7 +45,7 @@ object ArchiveExporter {
             Source availability and sample quality must be considered separately.
         """.trimIndent()
         val context = buildString {
-            if (session.manifest.sources.any { it.kind == "OBD_BLE" }) {
+            if (session.manifest.sources.any { it.kind == "OBD_BLE" || it.kind == "OBD_MFI" }) {
                 appendLine("Mode 01 OBD timestamps use the phone clock at reply completion. ECU observation time is unknown.")
                 appendLine("OBD nominal rates are polling targets. Actual counts include valid responses only.")
             }

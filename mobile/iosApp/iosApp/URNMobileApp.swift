@@ -16,7 +16,7 @@ struct URNMobileApp: App {
 
 private struct ComposeHost: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UIViewController {
-        MainViewControllerKt.MainViewController(sensors: DeviceSensors(), ble: VLinkerBle())
+        MainViewControllerKt.MainViewController(sensors: DeviceSensors(), ble: VLinkerBle(), mfi: VLinkerMFi())
     }
 
     func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}

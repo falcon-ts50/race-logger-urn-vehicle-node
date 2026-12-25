@@ -3,7 +3,7 @@ import SharedUi
 import UIKit
 
 /// One foreground BLE session. Both the shared controller and CoreBluetooth use the main queue.
-final class VLinkerBle: NSObject, BleTransport, CBCentralManagerDelegate, CBPeripheralDelegate {
+final class VLinkerBle: NSObject, AdapterTransport, CBCentralManagerDelegate, CBPeripheralDelegate {
     private let serviceId = CBUUID(string: "18F0")
     private let writeId = CBUUID(string: "2AF1")
     private let notifyId = CBUUID(string: "2AF0")
@@ -16,10 +16,10 @@ final class VLinkerBle: NSObject, BleTransport, CBCentralManagerDelegate, CBPeri
     private var writeType = CBCharacteristicWriteType.withResponse
     private var waitingForAck = false
     private var pending: Data?
-    private var sink: BleSink?
+    private var sink: AdapterSink?
     private var background: NSObjectProtocol?
 
-    func scan(sink: BleSink) {
+    func scan(sink: AdapterSink) {
         stop()
         self.sink = sink
         background = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification,

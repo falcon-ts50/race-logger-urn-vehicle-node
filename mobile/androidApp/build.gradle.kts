@@ -13,7 +13,7 @@ android {
         applicationId = "io.github.falconts50.urn.mobile"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
+        versionCode = 4
         versionName = "0.1.1"
     }
     buildFeatures {

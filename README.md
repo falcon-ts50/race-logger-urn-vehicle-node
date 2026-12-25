@@ -15,7 +15,7 @@
 | Equipment | What it adds | Status in 0.1.1 |
 |---|---|---|
 | **Phone only** | Accelerometer and gyroscope, with optional position and ground speed | Native iOS and Android sensor support. Physical device testing is pending |
-| **Phone + off-the-shelf OBD adapter** | ECU speed, RPM, outside air temperature and barometric pressure | [vLinker MS over BLE](mobile/README.md#vlinker-ms-and-environment) in build 3. Physical validation pending |
+| **Phone + off-the-shelf OBD adapter** | ECU speed, RPM, outside air temperature and barometric pressure | [vLinker MS](mobile/README.md#vlinker-ms-and-environment) over BLE on iOS and Android. Build 4 adds experimental MFi on iPhone. Hardware testing pending |
 | **Phone + custom URN reader** | Passive Classical CAN and CAN FD reception, frame timestamps and additional decoded signals | Extended simulation and bench firmware. Frame reception and the phone connection are still planned |
 
 The phone and vLinker MS share the same recording. The adapter simulations already show what happens when the connection drops. The phone keeps recording, and only the vehicle channels have a gap.
@@ -67,7 +67,7 @@ The mobile app, firmware and desktop app have independent releases. This reposit
 | Оборудование | Что даёт | Состояние в версии 0.1.1 |
 |---|---|---|
 | **Только телефон** | Акселерометр, гироскоп, по желанию координаты и скорость по геопозиции | Подключены системные датчики iOS и Android. Нужна проверка на устройствах |
-| **Телефон и серийный OBD-адаптер** | Скорость ЭБУ, обороты, наружная температура и атмосферное давление | В сборке 3 добавлен [vLinker MS по BLE](mobile/README.md#vlinker-ms-и-условия-заезда). Нужна проверка на устройстве |
+| **Телефон и серийный OBD-адаптер** | Скорость ЭБУ, обороты, наружная температура и атмосферное давление | [vLinker MS](mobile/README.md#vlinker-ms-и-условия-заезда) по BLE на iOS и Android. Сборка 4 добавляет экспериментальный режим MFi на iPhone. Нужна проверка на устройстве |
 | **Телефон и собственный считыватель URN** | Пассивный приём Classical CAN и CAN FD, время получения кадров и дополнительные сигналы после декодирования | Есть имитация расширенного набора и стендовая прошивка. Приём кадров и связь с телефоном ещё предстоит реализовать |
 
 Телефон и vLinker MS сохраняют данные в одном заезде. В тестовых сценариях уже можно проверить, что произойдёт при потере связи. Телефон продолжит запись, а пропуск останется только в данных автомобиля.
