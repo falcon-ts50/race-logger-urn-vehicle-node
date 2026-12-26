@@ -107,7 +107,7 @@ python3 tools/check_mobile_archive.py mobile/core/build/fixtures/*.zip
 
 ### Storage
 
-[OBD diagnostics and data transfer](docs/DIAGNOSTICS.md#english) · The Diagnostics tab supports a dedicated engine recording or optional OBD history from normal drives. Choose a file budget and decide whether the oldest statistics may be overwritten. Move the JSON files to a PC for local analysis.
+[OBD diagnostics and data transfer](docs/DIAGNOSTICS.md#english) · The Diagnostics tab supports a dedicated engine recording or optional OBD history from normal drives. On first use, set a 2–20 GB file limit or decline diagnostics and keep using the normal recorder. Overwriting old statistics requires separate consent. Move the JSON files to a PC for local analysis.
 
 The app keeps profiles, the history index and checkpoints in `records`. It writes shared ZIPs to `exports`.
 
@@ -226,7 +226,7 @@ python3 tools/check_mobile_archive.py mobile/core/build/fixtures/*.zip
 
 ### Где лежат данные
 
-[Диагностика и передача статистики](docs/DIAGNOSTICS.md#русский) · На вкладке «Диагностика» можно записать пуск двигателя, включить сбор статистики ЭБУ при заездах, выбрать общий лимит и передать файлы JSON на компьютер.
+[Диагностика и передача статистики](docs/DIAGNOSTICS.md#русский) · При первом входе выбери общий лимит 2–20 ГБ или откажись от диагностики и продолжай записывать заезды. На вкладке можно записать пуск двигателя, включить сбор статистики ЭБУ при заездах и передать файлы JSON на компьютер. Перезапись старых файлов требует отдельного согласия.
 
 Профили, индекс истории и контрольные сохранения сессий находятся в каталоге `records` внутри данных приложения. Готовые ZIP сохраняются в `exports` при передаче.
 

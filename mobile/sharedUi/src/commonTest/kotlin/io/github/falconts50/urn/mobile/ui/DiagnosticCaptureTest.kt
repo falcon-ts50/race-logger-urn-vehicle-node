@@ -100,8 +100,36 @@ class DiagnosticCaptureTest {
     }
 
     @Test
+    fun firstUseRequiresExplicitValidLimitEvenWithReadyAdapter() = runTest {
+        withController { app, platform ->
+            connect(app, platform)
+            val commands = platform.ble.commands.toList()
+            assertTrue(app.state.value.rpmAvailable)
+            assertNull(app.state.value.storage.limitGb)
+            app.startDiagnostics(); runCurrent()
+            assertFalse(app.state.value.recording)
+            assertContains(assertNotNull(app.state.value.error), "лимит")
+            for (bad in listOf(1, 21)) {
+                app.configureStorage(bad, true, true); runCurrent()
+                assertNull(app.state.value.storage.limitGb)
+                assertFalse(app.state.value.storage.collect)
+                assertFalse(app.state.value.storage.overwrite)
+            }
+            assertEquals(commands, platform.ble.commands)
+            assertTrue(platform.diagnostics.isEmpty())
+            app.configureStorage(20, false, false); runCurrent()
+            assertEquals(20, app.state.value.storage.limitGb)
+            assertFalse(app.state.value.recording)
+            app.startDiagnostics(); runCurrent()
+            assertTrue(app.state.value.diagnosticRecording)
+            app.stop(); runCurrent()
+        }
+    }
+
+    @Test
     fun manualCaptureNeedsOnlyVehicleAndRealRpmWithoutLocationOrRun() = runTest {
         withController { app, platform ->
+            app.configureStorage(2, false, false); runCurrent()
             assertNull(app.state.value.catalog.selectedMetadata())
             connect(app, platform)
             assertTrue(app.state.value.rpmAvailable)
@@ -137,6 +165,7 @@ class DiagnosticCaptureTest {
     @Test
     fun missingRpmOrLossBeforeFirstSampleCannotProduceFakeStatistics() = runTest {
         withController { app, platform ->
+            app.configureStorage(5, false, false); runCurrent()
             connect(app, platform, rpm = "NO DATA")
             assertFalse(app.state.value.rpmAvailable)
             app.startDiagnostics()
@@ -156,6 +185,7 @@ class DiagnosticCaptureTest {
     @Test
     fun adapterLossFinalizesOnlyTheReceivedTailOnce() = runTest {
         withController { app, platform ->
+            app.configureStorage(5, false, false); runCurrent()
             connect(app, platform)
             app.startDiagnostics()
             runCurrent()
@@ -181,7 +211,7 @@ class DiagnosticCaptureTest {
         withController { app, platform ->
             app.addVenue("Track"); runCurrent()
             app.addLayout("Layout"); runCurrent()
-            app.configureStorage(1, true, false); runCurrent()
+            app.configureStorage(2, true, false); runCurrent()
             app.start(); runCurrent()
             app.stop(); runCurrent()
             val old = app.state.value.history.single().id
@@ -218,7 +248,7 @@ class DiagnosticCaptureTest {
             app.stop(); runCurrent()
             assertTrue(platform.diagnostics.isEmpty())
 
-            app.configureStorage(256, true, false); runCurrent()
+            app.configureStorage(20, true, false); runCurrent()
             app.start(); runCurrent()
             platform.micros += 10_000
             assertNotNull(platform.phone).acceleration(platform.micros, 1.0, 2.0, 3.0)

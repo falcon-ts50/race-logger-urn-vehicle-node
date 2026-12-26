@@ -34,19 +34,30 @@ fun UrnApp(platform: AppPlatform) {
     DisposableEffect(controller) { onDispose { controller.close() } }
     val state by controller.state.collectAsState()
     var screen by remember { mutableStateOf(Screen.RECORD) }
+    var requestLimit by remember { mutableStateOf(false) }
+    fun navigate(target: Screen) {
+        if (target == Screen.DIAGNOSTICS && state.storage.limitGb == null) requestLimit = true
+        else screen = target
+    }
     MaterialTheme(colorScheme = darkColorScheme(
         primary = Accent, onPrimary = Background, secondary = Muted,
         background = Background, surface = Surface, onSurface = Color(0xFFEDF4FA),
         surfaceVariant = Color(0xFF202D3A), onSurfaceVariant = Muted,
         error = Color(0xFFFF938C), outline = Color(0xFF425366),
     )) {
+        if (requestLimit) {
+            FirstDiagnosticLimit(state, controller, dismiss = { requestLimit = false }, saved = {
+                requestLimit = false
+                screen = Screen.DIAGNOSTICS
+            })
+        }
         Scaffold(
             containerColor = Background,
             topBar = {
                 Column {
                     BrandHeader(state.device, state.adapter.phase)
                     if (state.storage.nearLimit && screen != Screen.DIAGNOSTICS && !state.recording) {
-                        TextButton(onClick = { screen = Screen.DIAGNOSTICS }, modifier = Modifier.fillMaxWidth()) {
+                        TextButton(onClick = { navigate(Screen.DIAGNOSTICS) }, modifier = Modifier.fillMaxWidth()) {
                             Text(if (state.storage.maintenanceWarning != null) "Проверьте хранилище · Диагностика"
                                 else "Занято ≥ 80% лимита · Открыть диагностику", color = TestAmber)
                         }
@@ -63,7 +74,7 @@ fun UrnApp(platform: AppPlatform) {
                     }
                     NavigationBar(containerColor = Surface) {
                         Screen.entries.forEach { item ->
-                            NavigationBarItem(selected = screen == item, onClick = { screen = item },
+                            NavigationBarItem(selected = screen == item, enabled = !state.loading, onClick = { navigate(item) },
                                 icon = { Text(item.symbol, style = MaterialTheme.typography.titleLarge) },
                                 label = { Text(item.title, style = MaterialTheme.typography.labelSmall,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis) })
@@ -89,7 +100,9 @@ fun UrnApp(platform: AppPlatform) {
                         .imePadding().verticalScroll(scroll).padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         if (state.pendingSave && !state.busy) {
-                            Text("Освободите место или увеличьте лимит в «Диагностике» и повторите сохранение. " +
+                            val hint = if (state.storage.limitGb == null) "Освободите место и повторите сохранение."
+                                else "Освободите место или увеличьте лимит в «Диагностике» и повторите сохранение."
+                            Text("$hint " +
                                 "При закрытии приложения несохранённые данные могут потеряться.", color = TestAmber)
                         }
                         if (message != null) MessageCard(message, state.error != null, controller::dismissMessage)
@@ -279,7 +292,7 @@ private fun CaptureButton(state: AppState, controller: AppController, diagnostic
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF8C86), contentColor = Background),
             modifier = Modifier.fillMaxWidth()) { Text(if (state.busy) "Завершаем…" else "Остановить и сохранить") }
         diagnostics -> Button(onClick = { controller.startDiagnostics() },
-            enabled = state.storageReady && !state.busy && state.device && state.catalog.selectedVehicleId != null &&
+            enabled = state.storageReady && state.storage.limitGb != null && !state.busy && state.device && state.catalog.selectedVehicleId != null &&
                 state.rpmAvailable && state.adapter.phase == AdapterPhase.READY,
             modifier = Modifier.fillMaxWidth()) { Text("Начать диагностику") }
         else -> Button(onClick = controller::start,
@@ -363,6 +376,68 @@ private fun ProfileEditor(title: String, label: String, placeholder: String, val
 }
 
 @Composable
+private fun FirstDiagnosticLimit(state: AppState, controller: AppController, dismiss: () -> Unit, saved: () -> Unit) {
+    var text by remember { mutableStateOf("") }
+    var requested by remember { mutableStateOf<Int?>(null) }
+    val limit = text.validLimit()
+    val saving = requested != null && state.busy
+    val enabled = state.storageReady && !state.busy && !state.recording
+    LaunchedEffect(requested, state.storage.limitGb, state.busy, state.error) {
+        if (requested != null && state.storage.limitGb == requested && !state.busy && state.error == null) saved()
+    }
+    AlertDialog(
+        onDismissRequest = { if (!saving) dismiss() },
+        title = { Text("Задайте лимит для диагностики") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Выберите общий лимит для заездов, профилей, ZIP и диагностики. Файлы занимают место по мере записи.")
+                Text("Уже занято ${fileSize(state.storage.usedBytes)}. Автосбор и перезапись старой статистики требуют отдельного согласия.",
+                    color = TestAmber, style = MaterialTheme.typography.bodyMedium)
+                LimitPicker(text, enabled) { text = it }
+                when {
+                    !state.storageReady -> Text(state.error ?: "Хранилище недоступно.", color = MaterialTheme.colorScheme.error)
+                    state.recording -> Text("Сначала остановите запись.", color = TestAmber)
+                    requested != null && state.error != null -> Text(state.error, color = MaterialTheme.colorScheme.error)
+                    else -> Text("Если отказаться, обычная запись заездов останется доступной.",
+                        color = Muted, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            Button(enabled = enabled && limit != null, onClick = {
+                if (limit != null) {
+                    requested = limit
+                    controller.configureStorage(limit, collect = false, overwrite = false)
+                }
+            }) { Text(if (saving) "Сохраняем…" else "Задать лимит") }
+        },
+        dismissButton = {
+            TextButton(onClick = dismiss, enabled = !saving) { Text("Отказаться от диагностики") }
+        },
+    )
+}
+
+private fun String.validLimit(): Int? = toIntOrNull()?.takeIf { it in LIMIT_RANGE }
+
+@Composable
+private fun LimitPicker(text: String, enabled: Boolean, change: (String) -> Unit) {
+    OutlinedTextField(value = text, onValueChange = { value ->
+        if (value.length <= 8 && value.all { it in '0'..'9' }) change(value)
+    }, enabled = enabled, singleLine = true, label = { Text("Лимит, ГБ") },
+        supportingText = { Text("Целое число от ${LIMIT_RANGE.first} до ${LIMIT_RANGE.last} ГБ") },
+        isError = text.isNotEmpty() && text.validLimit() == null,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(LIMIT_RANGE.first, 10, LIMIT_RANGE.last).forEach { size ->
+            OutlinedButton(onClick = { change(size.toString()) }, enabled = enabled,
+                contentPadding = PaddingValues(horizontal = 4.dp), modifier = Modifier.weight(1f)) {
+                Text("$size ГБ", style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+}
+
+@Composable
 private fun DiagnosticsScreen(state: AppState, controller: AppController, openProfiles: () -> Unit) {
     val storage = state.storage
     val ready = state.storageReady && !state.busy && !state.recording
@@ -410,19 +485,20 @@ private enum class StorageDialog { SETTINGS, TRANSFER, EXPORTS }
 @Composable
 private fun StorageControls(storage: StorageUi, enabled: Boolean, controller: AppController) {
     val used = storage.usedBytes
-    val fraction = used.toFloat() / (storage.limitMiB * 1_048_576f)
+    val currentLimit = storage.limitGb ?: return
+    val fraction = used.toFloat() / (currentLimit * GB)
     val count = storage.diagnostics
     val batch = storage.transfer.size
     var dialog by remember { mutableStateOf<StorageDialog?>(null) }
-    var limitText by remember(storage.limitMiB) { mutableStateOf(storage.limitMiB.toString()) }
+    var limitText by remember(currentLimit) { mutableStateOf(currentLimit.toString()) }
     var collect by remember(storage.collect) { mutableStateOf(storage.collect) }
     var overwrite by remember(storage.overwrite) { mutableStateOf(storage.overwrite) }
-    val limit = limitText.toIntOrNull()?.takeIf { it in 1..65536 }
-    val changed = limit != storage.limitMiB || collect != storage.collect || overwrite != storage.overwrite
+    val limit = limitText.validLimit()
+    val changed = limit != currentLimit || collect != storage.collect || overwrite != storage.overwrite
 
     SectionTitle("Память телефона", "Лимит для заездов, профилей, архивов ZIP и диагностики.")
     Panel {
-        Text("${fileSize(used)} из ${storage.limitMiB} МиБ", style = MaterialTheme.typography.titleLarge,
+        Text("${fileSize(used)} из $currentLimit ГБ", style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.SemiBold)
         LinearProgressIndicator(progress = { fraction.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth(),
             color = if (storage.nearLimit) TestAmber else Accent)
@@ -471,19 +547,7 @@ private fun StorageControls(storage: StorageUi, enabled: Boolean, controller: Ap
     }
     Panel {
         Text("Лимит и сбор данных", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        OutlinedTextField(value = limitText, onValueChange = { value ->
-            if (value.length <= 8 && value.all { it in '0'..'9' }) limitText = value
-        }, enabled = enabled, singleLine = true, label = { Text("Лимит, МиБ") },
-            supportingText = { Text("От 1 до 65 536 МиБ") }, isError = limit == null,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(64, 256, 1024).forEach { size ->
-                OutlinedButton(onClick = { limitText = size.toString() }, enabled = enabled,
-                    contentPadding = PaddingValues(horizontal = 4.dp), modifier = Modifier.weight(1f)) {
-                    Text(if (size == 1024) "1 ГиБ" else "$size МиБ", style = MaterialTheme.typography.labelMedium)
-                }
-            }
-        }
+        LimitPicker(limitText, enabled) { limitText = it }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(checked = collect, enabled = enabled, onCheckedChange = { collect = it })
             Text("Сохранять статистику ЭБУ без GPS при заездах с vLinker MS", style = MaterialTheme.typography.bodyMedium)
@@ -497,7 +561,7 @@ private fun StorageControls(storage: StorageUi, enabled: Boolean, controller: Ap
             color = if (overwrite) TestAmber else Muted, style = MaterialTheme.typography.bodySmall)
         Button(onClick = {
             if (limit != null) {
-                if (limit < storage.limitMiB || (overwrite && !storage.overwrite)) dialog = StorageDialog.SETTINGS
+                if (limit < currentLimit || (overwrite && !storage.overwrite)) dialog = StorageDialog.SETTINGS
                 else controller.configureStorage(limit, collect, overwrite)
             }
         }, enabled = enabled && changed && limit != null, modifier = Modifier.fillMaxWidth()) {
@@ -507,7 +571,7 @@ private fun StorageControls(storage: StorageUi, enabled: Boolean, controller: Ap
     val dismiss = { dialog = null }
     when (dialog) {
         StorageDialog.SETTINGS -> Confirmation("Изменить настройки памяти?",
-            "Новый лимит — $limit МиБ. " + (if (overwrite)
+            "Новый лимит — $limit ГБ. " + (if (overwrite)
                 "Самые старые файлы статистики будут перезаписываться, даже если вы не передали их на ПК. " +
                     "Если данные не помещаются, удаление может начаться сразу. "
             else "Перезапись выключена. Если данные не помещаются, потребуется освободить место вручную. ") +
@@ -533,10 +597,14 @@ private fun Confirmation(title: String, description: String, confirm: String, di
 }
 
 private fun fileSize(bytes: Long): String {
-    if (bytes < 1024L) return "${bytes.coerceAtLeast(0)} Б"
-    val (unit, divisor) = if (bytes < 1_048_576L) "КиБ" to 1024L else "МиБ" to 1_048_576L
-    val tenths = ((bytes % divisor) * 10 / divisor).toInt()
-    return "${bytes / divisor},$tenths $unit"
+    if (bytes < 1_000L) return "${bytes.coerceAtLeast(0)} Б"
+    val (unit, divisor) = when {
+        bytes < 1_000_000L -> "кБ" to 1_000L
+        bytes < GB -> "МБ" to 1_000_000L
+        else -> "ГБ" to GB
+    }
+    val hundredths = ((bytes % divisor) * 100 / divisor).toString().padStart(2, '0')
+    return "${bytes / divisor},$hundredths $unit"
 }
 
 @Composable

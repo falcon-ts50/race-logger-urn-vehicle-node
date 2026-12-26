@@ -399,9 +399,9 @@ class AppController(
         check(recorder == null && diagnostic == null) { "Сначала остановите запись." }
     }
 
-    fun configureStorage(limitMiB: Int, collect: Boolean, overwrite: Boolean) = action("Лимит не применён") {
+    fun configureStorage(limitGb: Int, collect: Boolean, overwrite: Boolean) = action("Лимит не применён") {
         requireIdle()
-        storage.configure(StorageSettings(limitMiB, collect, overwrite))
+        storage.configure(StorageSettings(limitGb, collect, overwrite))
         mutableState.update { it.copy(notice = "Настройки хранения сохранены.") }
     }
 
@@ -454,6 +454,7 @@ class AppController(
         requireIdle()
         val state = mutableState.value
         check(!state.pendingSave) { "Сначала сохраните предыдущую запись." }
+        check(state.storage.limitGb != null) { "Для диагностики задайте лимит от 2 до 20 ГБ." }
         val car = requireNotNull(state.catalog.vehicles.find { it.id == state.catalog.selectedVehicleId }) {
             "Выберите автомобиль."
         }

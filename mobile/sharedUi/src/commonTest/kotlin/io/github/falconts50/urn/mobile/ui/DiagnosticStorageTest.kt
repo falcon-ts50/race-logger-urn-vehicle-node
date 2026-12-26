@@ -56,8 +56,55 @@ class DiagnosticStorageTest {
     private var ui = StorageUi()
     private val storage = DiagnosticStorage(disk) { ui = it }
 
+    @Test fun freshOrIncompatibleSettingsNeverEnableDiagnostics() = runTest {
+        disk.files["storage-v1.json"] = """{"limitMiB":256,"collect":true,"overwrite":true}"""
+        for (invalid in listOf(null, "{}", """{"limitGb":21,"collect":true,"overwrite":true}""")) {
+            if (invalid != null) disk.files["storage-v2.json"] = invalid
+            storage.load()
+            assertNull(ui.limitGb)
+            assertFalse(ui.collect)
+            assertFalse(ui.overwrite)
+            assertFailsWith<IllegalStateException> { storage.diagnostic("diag-1-a.json", "data") }
+            assertTrue(disk.stats.isEmpty())
+        }
+        // Regular saves and exports continue without ever opening Diagnostics.
+        disk.zip["urn-phone-1.zip"] = 3 * GB
+        storage.record("session-a.json", "run")
+        storage.export("urn-phone-2.zip", ByteArray(150))
+        assertFalse(ui.nearLimit)
+        assertFailsWith<IllegalStateException> { storage.configure(StorageSettings(2)) }
+        assertNull(ui.limitGb)
+        assertEquals(2, disk.zip.size)
+        storage.configure(StorageSettings(4))
+        assertEquals(4, ui.limitGb)
+    }
+
+    @Test fun acceptedLimitsUseDecimalGigabytesAndSurviveRestart() = runTest {
+        for (bad in listOf(-1, 0, 1, 21, 256, Int.MAX_VALUE)) {
+            assertFailsWith<IllegalArgumentException> { StorageSettings(bad) }
+        }
+        for (limit in listOf(2, 7, 20)) {
+            disk.zip.clear()
+            storage.configure(StorageSettings(limit))
+            DiagnosticStorage(disk) { ui = it }.load()
+            assertEquals(limit, ui.limitGb)
+            val configBytes = ui.usedBytes
+            val budget = 1_000_000_000L * limit
+            disk.zip["urn-phone-1.zip"] = budget * 4 / 5 - configBytes - 1
+            storage.refresh()
+            assertFalse(ui.nearLimit)
+            disk.zip["urn-phone-1.zip"] = budget * 4 / 5 - configBytes
+            storage.refresh()
+            assertTrue(ui.nearLimit)
+            disk.zip["urn-phone-1.zip"] = budget - configBytes
+            storage.refresh()
+            assertEquals(budget, ui.usedBytes)
+            assertFailsWith<IllegalStateException> { storage.record("extra.json", "x") }
+        }
+    }
+
     @Test fun quotaCoversUtf8RecordsAndZipsAndCountsReplacementsOnce() = runTest {
-        storage.configure(StorageSettings(1, collect = true))
+        storage.configure(StorageSettings(2, collect = true))
         val settings = ui.usedBytes
         storage.record("profiles-v1.json", "тест")
         storage.record("profiles-v1.json", "я")
@@ -65,6 +112,7 @@ class DiagnosticStorageTest {
         storage.export("urn-phone-1.zip", ByteArray(200))
         assertEquals(settings + 2 + 200, ui.usedBytes)
         assertFalse(ui.nearLimit)
+        disk.zip["urn-phone-1.zip"] = 2 * GB - 1_048_576
         storage.diagnostic("diag-1-a.json", "x".repeat(900_000))
         assertTrue(ui.nearLimit)
         assertFailsWith<IllegalStateException> { storage.export("urn-phone-2.zip", ByteArray(200_000)) }
@@ -73,34 +121,36 @@ class DiagnosticStorageTest {
         val before = ui
         DiagnosticStorage(disk) { ui = it }.load()
         assertEquals(before, ui)
-        assertEquals(1, ui.limitMiB)
+        assertEquals(2, ui.limitGb)
         assertTrue(ui.collect)
         assertFalse(ui.overwrite)
     }
 
     @Test fun loweringQuotaIsAllOrNothingAndEvictsOnlyOwnedStatisticsInChronologicalOrder() = runTest {
+        storage.configure(StorageSettings(3))
+        disk.zip["urn-test-1.zip"] = 2 * GB - 1_048_576
         disk.stats.putAll(mapOf("diag-100-z.json" to 600_000L, "diag-9-b.json" to 400_000L,
             "diag-10-a.json" to 300_000L, "other.json" to 2_000L))
         disk.zip["urn-test-2.zip"] = 150_000L
         storage.record("session-run.json", "keep")
-        assertFailsWith<IllegalStateException> { storage.configure(StorageSettings(1)) }
+        assertFailsWith<IllegalStateException> { storage.configure(StorageSettings(2)) }
         assertEquals(4, disk.stats.size)
-        assertEquals(256, ui.limitMiB)
-        storage.configure(StorageSettings(1, overwrite = true))
+        assertEquals(3, ui.limitGb)
+        storage.configure(StorageSettings(2, overwrite = true))
         assertEquals(setOf("diag-100-z.json", "other.json"), disk.stats.keys)
         assertEquals(2, ui.overwritten)
         assertEquals(1, ui.diagnostics)
         assertEquals(600_000L, ui.diagnosticBytes)
         assertEquals("keep", disk.files["session-run.json"])
-        assertEquals(150_000L, ui.exportBytes)
-        assertTrue(ui.usedBytes <= 1_048_576)
+        assertEquals(2 * GB - 1_048_576 + 150_000, ui.exportBytes)
+        assertTrue(ui.usedBytes <= 2 * GB)
         assertFailsWith<IllegalStateException> { storage.diagnostic("diag-101-z.json", "x".repeat(920_000)) }
         assertEquals(2, disk.stats.size)
     }
 
     @Test fun failedReplacementDoesNotEraseOldFilesAndQuotaCanBeRaisedForRetry() = runTest {
-        storage.configure(StorageSettings(1, overwrite = true))
-        disk.stats["diag-1-a.json"] = 1_000_000L
+        storage.configure(StorageSettings(2, overwrite = true))
+        disk.stats["diag-1-a.json"] = 2 * GB - 48_576L
         disk.failWrite = true
         assertFailsWith<IllegalStateException> { storage.diagnostic("diag-2-b.json", "x".repeat(100_000)) }
         assertEquals(setOf("diag-1-a.json"), disk.stats.keys)
@@ -108,12 +158,13 @@ class DiagnosticStorageTest {
         storage.diagnostic("diag-2-b.json", "x".repeat(100_000))
         assertEquals(setOf("diag-2-b.json"), disk.stats.keys)
         assertEquals(1, ui.overwritten)
-        storage.configure(StorageSettings(2))
+        storage.configure(StorageSettings(3))
         storage.diagnostic("diag-3-a.json", "x".repeat(1_000_000))
         assertEquals(2, ui.diagnostics)
     }
 
     @Test fun shareIsNotDeliveryAndConfirmationNeverDeletesNewData() = runTest {
+        storage.configure(StorageSettings(2))
         repeat(102) { disk.stats["diag-$it-car.json"] = 15L }
         disk.stats["not-ours.json"] = 20L
         disk.failShare = true
@@ -137,8 +188,8 @@ class DiagnosticStorageTest {
     }
 
     @Test fun unconfirmedShareProtectedFromRotation() = runTest {
-        storage.configure(StorageSettings(1, overwrite = true))
-        disk.stats["diag-2-b.json"] = 900_000L
+        storage.configure(StorageSettings(2, overwrite = true))
+        disk.stats["diag-2-b.json"] = 2 * GB - 148_576L
         storage.share()
         assertFailsWith<IllegalStateException> { storage.diagnostic("diag-3-c.json", "x".repeat(250_000)) }
         assertEquals(1, ui.transfer.size)
@@ -146,7 +197,7 @@ class DiagnosticStorageTest {
     }
 
     @Test fun selectedPageSurvivesRestartAndRetry() = runTest {
-        storage.configure(StorageSettings(1, overwrite = true))
+        storage.configure(StorageSettings(2, overwrite = true))
         repeat(103) { disk.stats["diag-$it-car.json"] = 100L }
         storage.share(1)
         val sent = disk.sent
