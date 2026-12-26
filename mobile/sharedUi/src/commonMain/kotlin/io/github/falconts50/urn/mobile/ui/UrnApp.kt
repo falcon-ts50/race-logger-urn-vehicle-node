@@ -47,7 +47,8 @@ fun UrnApp(platform: AppPlatform) {
                     BrandHeader(state.device, state.adapter.phase)
                     if (state.storage.nearLimit && screen != Screen.DIAGNOSTICS && !state.recording) {
                         TextButton(onClick = { screen = Screen.DIAGNOSTICS }, modifier = Modifier.fillMaxWidth()) {
-                            Text("Занято ≥ 80% лимита · Открыть диагностику", color = TestAmber)
+                            Text(if (state.storage.maintenanceWarning != null) "Проверьте хранилище · Диагностика"
+                                else "Занято ≥ 80% лимита · Открыть диагностику", color = TestAmber)
                         }
                     }
                 }
@@ -427,7 +428,8 @@ private fun StorageControls(storage: StorageUi, enabled: Boolean, controller: Ap
             color = Muted, style = MaterialTheme.typography.bodyMedium)
         if (storage.overwritten > 0) Text("С начала работы приложения перезаписано файлов статистики: ${storage.overwritten}.",
             color = TestAmber, style = MaterialTheme.typography.bodySmall)
-        if (storage.nearLimit) {
+        storage.maintenanceWarning?.let { Text(it, color = TestAmber) }
+        if (storage.nearLimit && storage.maintenanceWarning == null) {
             Text(when {
                 count == 0 -> "Лимит почти исчерпан. Увеличьте его или освободите место вручную."
                 storage.overwrite -> "Занято 80% лимита или больше. Перенесите статистику до перезаписи старых файлов."
@@ -439,14 +441,24 @@ private fun StorageControls(storage: StorageUi, enabled: Boolean, controller: Ap
             Text("Передача на компьютер · файлов $batch", style = MaterialTheme.typography.titleMedium)
             Text("Меню обмена не подтверждает доставку. Проверьте на компьютере все файлы этого пакета.",
                 color = TestAmber, style = MaterialTheme.typography.bodyMedium)
+            OutlinedButton(onClick = { controller.shareDiagnostics() }, enabled = enabled,
+                modifier = Modifier.fillMaxWidth()) { Text("Передать эту партию повторно") }
             OutlinedButton(onClick = { dialog = StorageDialog.TRANSFER }, enabled = enabled,
                 modifier = Modifier.fillMaxWidth()) { Text("Копия на ПК проверена, удалить с телефона") }
             TextButton(onClick = { controller.cancelTransfer() }, enabled = enabled) { Text("Оставить на телефоне") }
         } else if (count > 0) {
-            Text("Для анализа на ПК передайте JSON через системное меню. В файлах есть название машины и время записи." +
-                if (count > 100) " Сначала отправим 100 самых старых файлов." else "",
+            val pages = (count - 1) / BATCH_SIZE + 1
+            var page by remember(count) { mutableStateOf(0) }
+            Text("Для анализа на ПК передайте JSON через системное меню. В файлах есть название машины, время и показания ЭБУ.",
                 color = Muted, style = MaterialTheme.typography.bodyMedium)
-            OutlinedButton(onClick = { controller.shareDiagnostics() }, enabled = enabled,
+            if (pages > 1) {
+                Text("Файлы по дате, начиная со старых. Партия ${page + 1} из $pages.")
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(onClick = { page-- }, enabled = enabled && page > 0) { Text("Назад") }
+                    TextButton(onClick = { page++ }, enabled = enabled && page + 1 < pages) { Text("Далее") }
+                }
+            }
+            OutlinedButton(onClick = { controller.shareDiagnostics(page) }, enabled = enabled,
                 modifier = Modifier.fillMaxWidth()) { Text("Передать статистику на ПК") }
         }
         if (storage.exportBytes > 0) {

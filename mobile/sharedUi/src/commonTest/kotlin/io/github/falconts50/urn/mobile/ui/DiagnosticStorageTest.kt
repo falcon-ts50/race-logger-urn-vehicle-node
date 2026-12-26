@@ -20,10 +20,20 @@ class DiagnosticStorageTest {
         var failWrite = false
         var failShare = false
         var sent = emptyList<String>()
-        override suspend fun dataFiles() = DataFiles(
-            files.mapValues { it.value.encodeToByteArray().size.toLong() }, zip.toMap(), stats.toMap())
+        var failListAfterWrite = false
+        private var failNextList = false
+        override suspend fun dataFiles(): DataFiles {
+            if (failNextList) {
+                failNextList = false
+                error("Cannot list directory")
+            }
+            return DataFiles(files.mapValues { it.value.encodeToByteArray().size.toLong() }, zip.toMap(), stats.toMap())
+        }
         override suspend fun readText(name: String) = files[name]
-        override suspend fun writeText(name: String, contents: String) { files[name] = contents }
+        override suspend fun writeText(name: String, contents: String) {
+            files[name] = contents
+            failNextList = failListAfterWrite
+        }
         override suspend fun deleteRecord(name: String) { files.remove(name) }
         override suspend fun deleteExport(name: String) { zip.remove(name) }
         override suspend fun deleteDiagnostic(name: String) { requireNotNull(stats.remove(name)) }
@@ -133,6 +143,34 @@ class DiagnosticStorageTest {
         assertFailsWith<IllegalStateException> { storage.diagnostic("diag-3-c.json", "x".repeat(250_000)) }
         assertEquals(1, ui.transfer.size)
         assertEquals(ui.transfer.toSet(), disk.stats.keys)
+    }
+
+    @Test fun selectedPageSurvivesRestartAndRetry() = runTest {
+        storage.configure(StorageSettings(1, overwrite = true))
+        repeat(103) { disk.stats["diag-$it-car.json"] = 100L }
+        storage.share(1)
+        val sent = disk.sent
+        assertEquals((100..102).map { "diag-$it-car.json" }, sent)
+        val restarted = DiagnosticStorage(disk) { ui = it }
+        restarted.load()
+        assertEquals(sent, ui.transfer)
+        restarted.share()
+        assertEquals(sent, disk.sent)
+        restarted.confirmTransfer()
+        assertEquals(100, disk.stats.size)
+        assertTrue(sent.none { it in disk.stats })
+        DiagnosticStorage(disk) { ui = it }.load()
+        assertTrue(ui.transfer.isEmpty())
+    }
+
+    @Test fun directoryFailureAfterCommitDoesNotReportTheSessionAsLost() = runTest {
+        disk.failListAfterWrite = true
+        storage.record("sessions-v1.json", "committed")
+        assertEquals("committed", disk.files["sessions-v1.json"])
+        assertNotNull(ui.maintenanceWarning)
+        storage.refresh()
+        assertNull(ui.maintenanceWarning)
+        assertEquals(9L, ui.usedBytes)
     }
 
     @Test fun explicitHistoryRemovalKeepsOtherRunsAndStatisticsAcrossRestart() = runTest {

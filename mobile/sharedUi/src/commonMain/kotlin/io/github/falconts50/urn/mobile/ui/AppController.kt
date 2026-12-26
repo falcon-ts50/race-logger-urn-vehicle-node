@@ -404,9 +404,9 @@ class AppController(
         mutableState.update { it.copy(notice = "Настройки хранения сохранены.") }
     }
 
-    fun shareDiagnostics() = action("Не удалось передать статистику") {
+    fun shareDiagnostics(page: Int = 0) = action("Не удалось передать статистику") {
         requireIdle()
-        val message = storage.share()
+        val message = storage.share(page)
         mutableState.update { it.copy(notice = message) }
     }
 
@@ -480,9 +480,11 @@ class AppController(
                     requestDiagnosticStop(owner, if (elapsed >= 60_000) "DURATION_LIMIT" else "SAMPLE_LIMIT")
                     break
                 }
-                val readings = owner.latest.map { (pid, value) ->
-                    val (number, unit) = displayNumber(pid.channel, value)
-                    ReadingUi(pid.channel.label, number, unit, false)
+                val readings = owner.latest.map { (pid, reading) ->
+                    val (number, unit) = displayNumber(pid.channel, reading.value)
+                    val interval = if (pid == ObdPid.SPEED) 1_000L else pid.periodMs
+                    val stale = elapsed - reading.timeUs / 1000 > maxOf(500L, 3 * interval)
+                    ReadingUi(pid.channel.label, if (stale) "—" else number, if (stale) "" else unit, stale)
                 }
                 mutableState.update { it.copy(elapsedMillis = elapsed, sampleCount = owner.count, readings = readings) }
             }
@@ -517,7 +519,9 @@ class AppController(
     private suspend fun saveDiagnostics(file: DiagnosticFile) {
         pendingDiagnostic = file
         mutableState.update { it.copy(pendingSave = true) }
-        storage.diagnostic(file.name, withContext(workerDispatcher) { file.encode() })
+        withContext(kotlinx.coroutines.NonCancellable) {
+            storage.diagnostic(file.name, withContext(workerDispatcher) { file.encode() })
+        }
         pendingDiagnostic = null
         val label = when {
             file.kind == "RUN" -> "Заезд и статистика сохранены."

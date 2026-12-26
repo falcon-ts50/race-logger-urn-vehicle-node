@@ -63,12 +63,12 @@ internal class DiagnosticCapture(
 ) {
     private val samples = mutableListOf<ObdReading>()
     val count get() = samples.size
-    val latest = linkedMapOf<ObdPid, Double>()
+    val latest = linkedMapOf<ObdPid, ObdReading>()
     fun add(pid: ObdPid, receipt: Long, value: Double) {
         val t = receipt - startUs
         if (t !in 0L..60_000_000L || t < (samples.lastOrNull()?.timeUs ?: 0L) || !value.isFinite()) return
         samples += ObdReading(t, pid.channel.semanticId, value)
-        latest[pid] = value
+        latest[pid] = samples.last()
     }
 
     fun finish(elapsed: Long, reason: String, misses: Int): DiagnosticFile? {
