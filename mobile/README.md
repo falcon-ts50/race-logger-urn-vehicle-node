@@ -107,10 +107,12 @@ python3 tools/check_mobile_archive.py mobile/core/build/fixtures/*.zip
 
 ### Storage
 
+[OBD diagnostics and data transfer](docs/DIAGNOSTICS.md#english) · The Diagnostics tab supports a dedicated engine recording or optional OBD history from normal drives. Choose a file budget and decide whether the oldest statistics may be overwritten. Move the JSON files to a PC for local analysis.
+
 The app keeps profiles, the history index and checkpoints in `records`. It writes shared ZIPs to `exports`.
 
 - **iOS** exposes the prototype's Documents folder through Files. Look for Race Logger URN and open `exports`. You can also share a recording from the history.
-- **Android** keeps recordings in private app storage. The system share sheet grants access only to the selected ZIP.
+- **Android** keeps recordings in private app storage. The system share sheet grants access only to the selected ZIP or diagnostic files.
 
 Export recordings you want to keep before uninstalling the app. Uninstalling may remove local data. You decide when to share a recording.
 
@@ -224,10 +226,12 @@ python3 tools/check_mobile_archive.py mobile/core/build/fixtures/*.zip
 
 ### Где лежат данные
 
+[Диагностика и передача статистики](docs/DIAGNOSTICS.md#русский) · На вкладке «Диагностика» можно записать пуск двигателя, включить сбор статистики ЭБУ при заездах, выбрать общий лимит и передать файлы JSON на компьютер.
+
 Профили, индекс истории и контрольные сохранения сессий находятся в каталоге `records` внутри данных приложения. Готовые ZIP сохраняются в `exports` при передаче.
 
 - В **iOS** содержимое Documents открыто через приложение «Файлы». Найди Race Logger URN и каталог `exports`. Передача также доступна из истории.
-- В **Android** записи находятся в закрытом каталоге приложения. При передаче система предложит выбрать получателя или место сохранения и предоставит доступ только к выбранному ZIP.
+- В **Android** записи находятся в закрытом каталоге приложения. При передаче система предложит выбрать получателя или место сохранения и предоставит доступ только к выбранному ZIP или файлам диагностики.
 
 При удалении приложения можно потерять локальные записи. Экспортируй нужные ZIP заранее. Ты сам выбираешь, когда и кому отправить файл.
 
