@@ -194,5 +194,149 @@ class VLinkerTest {
         assertEquals(1010.0, ObdPid.BARO.decode(listOf("413365")))
         assertNull(ObdPid.BARO.decode(listOf("410B65")))
         assertNull(ObdPid.AMBIENT.decode(listOf("410F33")))
+        assertEquals(12.345, ObdPid.VOLTAGE.decode(listOf("41423039")))
+        assertEquals(85.0, ObdPid.COOLANT.decode(listOf("41057D")))
+        assertEquals(80.0, ObdPid.OIL.decode(listOf("415C78")))
+        assertNull(ObdPid.VOLTAGE.decode(listOf("414230")))
+        assertNull(ObdPid.COOLANT.decode(listOf("41057D", "41057E")))
+    }
+
+    private fun TestScope.connected(
+        radio: TestTransport,
+        mode: AdapterMode = AdapterMode.BLE,
+        rpm: String = "410C0000",
+        time: () -> Long = { currentTime * 1_000 },
+        changed: (AdapterStatus) -> Unit = {},
+    ): VLinker {
+        val link = VLinker(mapOf(mode to radio), this, time, changed)
+        link.scan(mode)
+        radio.sink.found("A", "vLinker MS")
+        link.connect("A")
+        probe(radio, rpm = rpm, temp = "414614", pressure = "413365")
+        radio.commands.clear()
+        return link
+    }
+
+    @Test
+    fun diagnosticsRequireVerifiedRpmAndAnIdleConnection() = runTest {
+        val radio = TestTransport()
+        val link = connected(radio, rpm = "NO DATA")
+        assertFailsWith<IllegalStateException> { link.startDiagnostics({ _, _, _ -> fail() }, { fail() }) }
+        assertTrue(radio.commands.isEmpty())
+        link.stop()
+        assertFailsWith<IllegalStateException> { link.startDiagnostics({ _, _, _ -> fail() }, { fail() }) }
+    }
+
+    @Test
+    fun crankingUsesOnlyRpmAndTimestampsAtPromptReceipt() = runTest {
+        val radio = TestTransport()
+        var micros = 0L
+        val link = connected(radio, AdapterMode.MFI, time = { micros })
+        val times = mutableListOf<Long>()
+        link.startDiagnostics({ pid, at, value ->
+            assertEquals(ObdPid.RPM, pid)
+            assertEquals(200.0, value)
+            times += at
+            if (times.size == 8) link.stop()
+        }, { fail("Stop is silent") })
+        assertFailsWith<IllegalStateException> { link.startDiagnostics({ _, _, _ -> fail() }, { fail() }) }
+        runCurrent()
+        repeat(8) { i ->
+            radio.sink.received("41 0C 03 20\r")
+            micros += 72
+            radio.sink.received(">")
+            micros += 28 // Dispatcher resumes later than receipt.
+            runCurrent()
+            advanceTimeBy(5)
+            runCurrent()
+            assertEquals(i + 1, times.size)
+        }
+        radio.sink.failed("old failure")
+        radio.sink.received("410C0000>")
+        advanceUntilIdle()
+        assertEquals(List(8) { it * 100L + 72L }, times)
+        assertEquals(List(8) { "010C" }, radio.commands)
+        assertEquals(1, radio.stops)
+    }
+
+    @Test
+    fun diagnosticsInterleaveContextSkipUnavailablePidsAndPreserveZeroRpm() = runTest {
+        val radio = TestTransport()
+        val link = connected(radio)
+        val values = mutableListOf<Pair<ObdPid, Double>>()
+        link.startDiagnostics({ pid, _, value -> values += pid to value }, { fail() })
+        runCurrent()
+        val extras = listOf("0142" to "41423039", "0105" to "41057D", "015C" to "NO DATA",
+            "010D" to "410D48", "0146" to "414614", "0133" to "413365")
+        for ((request, reply) in extras) {
+            repeat(4) {
+                assertEquals("010C", radio.commands.last())
+                radio.sink.received("410C0000>")
+                runCurrent()
+                advanceTimeBy(5)
+                runCurrent()
+            }
+            assertEquals(request, radio.commands.last())
+            radio.sink.received("$reply>")
+            runCurrent()
+            advanceTimeBy(5)
+            runCurrent()
+        }
+        assertEquals(24, values.count { it == (ObdPid.RPM to 0.0) })
+        assertEquals(listOf(ObdPid.VOLTAGE to 12.345, ObdPid.COOLANT to 85.0, ObdPid.SPEED to 20.0,
+            ObdPid.AMBIENT to -20.0, ObdPid.BARO to 1010.0), values.filter { it.first != ObdPid.RPM })
+        assertEquals(0, link.diagnosticRpmMisses)
+        link.stop()
+        radio.sink.received("410C0FA0>")
+        advanceTimeBy(3_001)
+        assertEquals(29, values.size)
+    }
+
+    @Test
+    fun diagnosticsRejectAmbiguousRepliesAndStopOnConsecutiveMisses() = runTest {
+        val radio = TestTransport()
+        var state = AdapterStatus()
+        val link = connected(radio) { state = it }
+        var losses = 0
+        val values = mutableListOf<Double>()
+        link.startDiagnostics({ _, _, value -> values += value }, {
+            assertEquals(AdapterPhase.FAILED, state.phase)
+            losses++
+        })
+        runCurrent()
+        assertEquals(AdapterPhase.RECORDING, state.phase)
+        radio.sink.received("410C0000\r410C0004>")
+        advanceTimeBy(101)
+        radio.sink.received("410C0320>")
+        advanceTimeBy(6)
+        repeat(20) {
+            assertEquals(0, losses)
+            radio.sink.received("NO DATA>")
+            advanceTimeBy(101)
+        }
+        radio.sink.failed("late")
+        advanceUntilIdle()
+        assertEquals(21, link.diagnosticRpmMisses)
+        assertEquals(listOf(200.0), values)
+        assertEquals(1, losses)
+        assertEquals(1, radio.stops)
+    }
+
+    @Test
+    fun diagnosticTimeoutAndWriteFailureNotifyOnce() = runTest {
+        for (writable in listOf(false, true)) {
+            val radio = TestTransport()
+            val link = connected(radio)
+            radio.writable = writable
+            var losses = 0
+            link.startDiagnostics({ _, _, _ -> fail() }, { losses++ })
+            advanceTimeBy(3_001)
+            radio.sink.received("410C0FA0>")
+            radio.sink.failed("late")
+            runCurrent()
+            assertEquals(1, radio.stops)
+            assertEquals(1, losses)
+            assertEquals(listOf("010C"), radio.commands)
+        }
     }
 }

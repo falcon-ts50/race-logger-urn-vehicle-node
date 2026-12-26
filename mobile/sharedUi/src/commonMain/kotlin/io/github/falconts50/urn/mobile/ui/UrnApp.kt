@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -12,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.falconts50.urn.mobile.core.DemoScenario
@@ -22,7 +24,8 @@ private val Muted = Color(0xFF9BAFC2)
 private val Accent = Color(0xFF69D8D6)
 private val TestAmber = Color(0xFFFFCF73)
 private enum class Screen(val title: String, val symbol: String) {
-    RECORD("Запись", "●"), PROFILES("Профили", "＋"), HISTORY("Заезды", "≡")
+    RECORD("Запись", "●"), PROFILES("Профили", "＋"), HISTORY("Заезды", "≡"),
+    DIAGNOSTICS("Диагностика", "∿")
 }
 
 @Composable
@@ -39,19 +42,30 @@ fun UrnApp(platform: AppPlatform) {
     )) {
         Scaffold(
             containerColor = Background,
-            topBar = { BrandHeader(state.device, state.adapter.phase) },
+            topBar = {
+                Column {
+                    BrandHeader(state.device, state.adapter.phase)
+                    if (state.storage.nearLimit && screen != Screen.DIAGNOSTICS && !state.recording) {
+                        TextButton(onClick = { screen = Screen.DIAGNOSTICS }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Занято ≥ 80% лимита · Открыть диагностику", color = TestAmber)
+                        }
+                    }
+                }
+            },
             bottomBar = {
                 Column(Modifier.fillMaxWidth().background(Surface)) {
-                    if (screen == Screen.RECORD && !state.loading) {
+                    if (!state.loading && (state.recording || state.pendingSave ||
+                        screen == Screen.RECORD || screen == Screen.DIAGNOSTICS)) {
                         Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-                            CaptureButton(state, controller)
+                            CaptureButton(state, controller, screen == Screen.DIAGNOSTICS)
                         }
                     }
                     NavigationBar(containerColor = Surface) {
                         Screen.entries.forEach { item ->
                             NavigationBarItem(selected = screen == item, onClick = { screen = item },
                                 icon = { Text(item.symbol, style = MaterialTheme.typography.titleLarge) },
-                                label = { Text(item.title) })
+                                label = { Text(item.title, style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis) })
                         }
                     }
                 }
@@ -64,16 +78,21 @@ fun UrnApp(platform: AppPlatform) {
                         CircularProgressIndicator()
                         Text("Открываем сохранённые профили и заезды…", color = Muted)
                     }
-                } else {
+                } else key(screen) {
+                    val scroll = rememberScrollState()
+                    val message = state.error ?: state.notice
+                    LaunchedEffect(message, state.diagnosticRecording) {
+                        if (message != null || state.diagnosticRecording) scroll.scrollTo(0)
+                    }
                     Column(Modifier.widthIn(max = 680.dp).fillMaxWidth()
-                        .verticalScroll(rememberScrollState()).padding(16.dp),
+                        .imePadding().verticalScroll(scroll).padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        val message = state.error ?: state.notice
                         if (message != null) MessageCard(message, state.error != null, controller::dismissMessage)
                         when (screen) {
                             Screen.RECORD -> RecordScreen(state, controller) { screen = Screen.PROFILES }
                             Screen.PROFILES -> ProfilesScreen(state, controller)
                             Screen.HISTORY -> HistoryScreen(state, controller)
+                            Screen.DIAGNOSTICS -> DiagnosticsScreen(state, controller) { screen = Screen.PROFILES }
                         }
                         Text("Версия 0.1.1 (4) · ${platform.platformName}",
                             style = MaterialTheme.typography.labelSmall, color = Muted,
@@ -102,6 +121,10 @@ private fun BrandHeader(device: Boolean, phase: AdapterPhase) {
 
 @Composable
 private fun RecordScreen(state: AppState, controller: AppController, openProfiles: () -> Unit) {
+    if (state.diagnosticRecording) {
+        LiveReadings(state)
+        return
+    }
     SectionTitle("Подготовка записи", "Профили сохраняются и доступны при следующем запуске.")
     Panel {
         ProfileSelection(state, controller)
@@ -139,11 +162,16 @@ private fun RecordScreen(state: AppState, controller: AppController, openProfile
         Text("До 60 секунд при открытом приложении.",
             color = Muted, style = MaterialTheme.typography.bodySmall)
     }
+    LiveReadings(state)
+}
+
+@Composable
+private fun LiveReadings(state: AppState) {
     Panel {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween) {
             Column {
-                Text(if (state.recording) "Идёт запись" else "Длительность", color = Muted,
+                Text(if (state.diagnosticRecording) "Запись диагностики" else if (state.recording) "Идёт запись" else "Длительность", color = Muted,
                     style = MaterialTheme.typography.labelLarge)
                 Text(duration(state.elapsedMillis), style = MaterialTheme.typography.displaySmall,
                     fontWeight = FontWeight.Bold)
@@ -155,11 +183,11 @@ private fun RecordScreen(state: AppState, controller: AppController, openProfile
         if (state.recording || state.sampleCount > 0) {
             Text("${state.sampleCount} отсчётов", color = Muted, style = MaterialTheme.typography.bodySmall)
             val adapter = state.adapterConnected
-            if (adapter != null) Text(
+            if (adapter != null && !state.device) Text(
                 if (adapter) "Тестовый адаптер: соединение есть" else "Тестовый адаптер: разрыв связи · телефон продолжает запись",
                 color = if (adapter) Accent else TestAmber, style = MaterialTheme.typography.bodySmall)
         }
-        if (state.catalog.selectedMetadata() == null) {
+        if (!state.diagnosticRecording && state.catalog.selectedMetadata() == null) {
             Text("Для записи выберите машину, место и конфигурацию.", color = Muted,
                 style = MaterialTheme.typography.bodySmall)
         }
@@ -192,12 +220,14 @@ private fun RecordScreen(state: AppState, controller: AppController, openProfile
 }
 
 @Composable
-private fun AdapterControls(link: AdapterStatus, enabled: Boolean, recording: Boolean, controller: AppController) {
+private fun AdapterControls(link: AdapterStatus, enabled: Boolean, recording: Boolean, controller: AppController,
+    diagnostics: Boolean = false) {
     if (controller.adapterModes.isEmpty() || (recording && link.phase == AdapterPhase.IDLE)) return
     HorizontalDivider(color = Color(0xFF263646))
     val retry = link.phase == AdapterPhase.IDLE || link.phase == AdapterPhase.FAILED
     val message = when (link.phase) {
-        AdapterPhase.IDLE -> "Адаптер необязателен. При выборе устройства начнётся проверка параметров ЭБУ."
+        AdapterPhase.IDLE -> if (diagnostics) "Для диагностики подключите адаптер и дождитесь ответа ЭБУ."
+            else "Адаптер необязателен. При выборе устройства начнётся проверка параметров ЭБУ."
         AdapterPhase.SCANNING -> when {
             link.devices.isNotEmpty() -> "Выберите адаптер для проверки ЭБУ"
             link.mode == AdapterMode.MFI -> "Ждём vLinker MS, подключённый в настройках Bluetooth iPhone…"
@@ -230,18 +260,23 @@ private fun AdapterControls(link: AdapterStatus, enabled: Boolean, recording: Bo
         }
     }
     if (link.phase != AdapterPhase.IDLE) TextButton(onClick = controller::disconnectAdapter, enabled = enabled) {
-        Text(if (link.phase == AdapterPhase.READY) "Отключить адаптер" else "Оставить только телефон")
+        Text(if (link.phase == AdapterPhase.READY) "Отключить адаптер"
+            else if (diagnostics) "Отменить подключение" else "Оставить только телефон")
     }
 }
 
 @Composable
-private fun CaptureButton(state: AppState, controller: AppController) {
+private fun CaptureButton(state: AppState, controller: AppController, diagnostics: Boolean) {
     when {
         state.pendingSave -> Button(onClick = controller::retrySave, enabled = !state.busy,
             modifier = Modifier.fillMaxWidth()) { Text(if (state.busy) "Сохраняем…" else "Повторить сохранение") }
         state.recording -> Button(onClick = controller::stop, enabled = !state.busy,
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF8C86), contentColor = Background),
             modifier = Modifier.fillMaxWidth()) { Text(if (state.busy) "Завершаем…" else "Остановить и сохранить") }
+        diagnostics -> Button(onClick = { controller.startDiagnostics() },
+            enabled = state.storageReady && !state.busy && state.device && state.catalog.selectedVehicleId != null &&
+                state.rpmAvailable && state.adapter.phase == AdapterPhase.READY,
+            modifier = Modifier.fillMaxWidth()) { Text("Начать диагностику") }
         else -> Button(onClick = controller::start,
             enabled = state.storageReady && !state.busy && state.catalog.selectedMetadata() != null && state.adapter.canStart,
             modifier = Modifier.fillMaxWidth()) {
@@ -323,7 +358,179 @@ private fun ProfileEditor(title: String, label: String, placeholder: String, val
 }
 
 @Composable
+private fun DiagnosticsScreen(state: AppState, controller: AppController, openProfiles: () -> Unit) {
+    val storage = state.storage
+    val ready = state.storageReady && !state.busy && !state.recording
+    val manageFirst = storage.nearLimit || storage.transfer.isNotEmpty() || state.pendingSave
+    if (state.recording) {
+        LiveReadings(state)
+        if (state.diagnosticRecording) {
+            Text("Оставьте приложение открытым. Запись завершится через 60 секунд от начала.",
+                color = Muted, style = MaterialTheme.typography.bodyMedium)
+        }
+        return
+    }
+
+    if (manageFirst) StorageControls(storage, ready, controller)
+    if (!state.pendingSave) {
+        SectionTitle("Диагностика двигателя", "Обороты и другие показания ЭБУ для анализа на ПК. Без координат и выбора трассы.")
+        Panel {
+            val catalog = state.catalog
+            ChoiceField("Машина", catalog.selectedVehicleId, catalog.vehicles.map { it.id to it.name },
+                ready, controller::selectVehicle)
+            if (catalog.selectedVehicleId == null) {
+                TextButton(onClick = openProfiles, enabled = ready) { Text("Добавить машину") }
+            }
+            Text("Для записи запуска включите зажигание, подключите адаптер и начните диагностику до пуска двигателя. " +
+                "Оставьте приложение открытым до завершения записи, максимум 60 секунд.",
+                color = Muted, style = MaterialTheme.typography.bodyMedium)
+            when {
+                controller.adapterModes.isEmpty() -> Text("На этом устройстве подключение адаптера недоступно.", color = TestAmber)
+                !state.device -> OutlinedButton(onClick = { controller.selectInput(null) },
+                    enabled = ready, modifier = Modifier.fillMaxWidth()) { Text("Выйти из имитации и подключить адаптер") }
+                else -> {
+                    AdapterControls(state.adapter, ready, false, controller, diagnostics = true)
+                    if (state.adapter.phase == AdapterPhase.READY && !state.rpmAvailable) {
+                        Text("ЭБУ не передаёт обороты. Проверьте зажигание и подключитесь заново.", color = TestAmber)
+                    }
+                }
+            }
+        }
+    }
+    if (!manageFirst) StorageControls(storage, ready, controller)
+}
+
+private enum class StorageDialog { SETTINGS, TRANSFER, EXPORTS }
+
+@Composable
+private fun StorageControls(storage: StorageUi, enabled: Boolean, controller: AppController) {
+    val used = storage.usedBytes
+    val fraction = used.toFloat() / (storage.limitMiB * 1_048_576f)
+    val count = storage.diagnostics
+    val batch = storage.transfer.size
+    var dialog by remember { mutableStateOf<StorageDialog?>(null) }
+    var limitText by remember(storage.limitMiB) { mutableStateOf(storage.limitMiB.toString()) }
+    var collect by remember(storage.collect) { mutableStateOf(storage.collect) }
+    var overwrite by remember(storage.overwrite) { mutableStateOf(storage.overwrite) }
+    val limit = limitText.toIntOrNull()?.takeIf { it in 1..65536 }
+    val changed = limit != storage.limitMiB || collect != storage.collect || overwrite != storage.overwrite
+
+    SectionTitle("Память телефона", "Лимит для заездов, профилей, архивов ZIP и диагностики.")
+    Panel {
+        Text("${fileSize(used)} из ${storage.limitMiB} МиБ", style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold)
+        LinearProgressIndicator(progress = { fraction.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth(),
+            color = if (storage.nearLimit) TestAmber else Accent)
+        Text("Заезды и профили · ${fileSize(used - storage.diagnosticBytes - storage.exportBytes)}\n" +
+            "Копии ZIP · ${fileSize(storage.exportBytes)}\n" +
+            "Статистика · ${fileSize(storage.diagnosticBytes)} · файлов $count",
+            color = Muted, style = MaterialTheme.typography.bodyMedium)
+        if (storage.overwritten > 0) Text("С начала работы приложения перезаписано файлов статистики: ${storage.overwritten}.",
+            color = TestAmber, style = MaterialTheme.typography.bodySmall)
+        if (storage.nearLimit) {
+            Text(when {
+                count == 0 -> "Лимит почти исчерпан. Увеличьте его или освободите место вручную."
+                storage.overwrite -> "Занято 80% лимита или больше. Перенесите статистику до перезаписи старых файлов."
+                else -> "Занято 80% лимита или больше. Перенесите статистику, чтобы хватило места для новых записей."
+            }, color = TestAmber)
+        }
+        if (batch > 0) {
+            HorizontalDivider()
+            Text("Передача на компьютер · файлов $batch", style = MaterialTheme.typography.titleMedium)
+            Text("Меню обмена не подтверждает доставку. Проверьте на компьютере все файлы этого пакета.",
+                color = TestAmber, style = MaterialTheme.typography.bodyMedium)
+            OutlinedButton(onClick = { dialog = StorageDialog.TRANSFER }, enabled = enabled,
+                modifier = Modifier.fillMaxWidth()) { Text("Копия на ПК проверена, удалить с телефона") }
+            TextButton(onClick = { controller.cancelTransfer() }, enabled = enabled) { Text("Оставить на телефоне") }
+        } else if (count > 0) {
+            Text("Для анализа на ПК передайте JSON через системное меню. В файлах есть название машины и время записи." +
+                if (count > 100) " Сначала отправим 100 самых старых файлов." else "",
+                color = Muted, style = MaterialTheme.typography.bodyMedium)
+            OutlinedButton(onClick = { controller.shareDiagnostics() }, enabled = enabled,
+                modifier = Modifier.fillMaxWidth()) { Text("Передать статистику на ПК") }
+        }
+        if (storage.exportBytes > 0) {
+            TextButton(onClick = { dialog = StorageDialog.EXPORTS }, enabled = enabled) { Text("Очистить копии ZIP") }
+        }
+    }
+    Panel {
+        Text("Лимит и сбор данных", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        OutlinedTextField(value = limitText, onValueChange = { value ->
+            if (value.length <= 8 && value.all { it in '0'..'9' }) limitText = value
+        }, enabled = enabled, singleLine = true, label = { Text("Лимит, МиБ") },
+            supportingText = { Text("От 1 до 65 536 МиБ") }, isError = limit == null,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(64, 256, 1024).forEach { size ->
+                OutlinedButton(onClick = { limitText = size.toString() }, enabled = enabled,
+                    contentPadding = PaddingValues(horizontal = 4.dp), modifier = Modifier.weight(1f)) {
+                    Text(if (size == 1024) "1 ГиБ" else "$size МиБ", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = collect, enabled = enabled, onCheckedChange = { collect = it })
+            Text("Сохранять статистику ЭБУ без GPS при заездах с vLinker MS", style = MaterialTheme.typography.bodyMedium)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = overwrite, enabled = enabled, onCheckedChange = { overwrite = it })
+            Text("Перезаписывать самую старую статистику при нехватке места", style = MaterialTheme.typography.bodyMedium)
+        }
+        Text(if (overwrite) "Можно потерять даже те файлы, которые ещё не перенесены на ПК. Заезды и ZIP сохранятся."
+            else "Без перезаписи новые данные могут не сохраниться, когда свободное место закончится.",
+            color = if (overwrite) TestAmber else Muted, style = MaterialTheme.typography.bodySmall)
+        Button(onClick = {
+            if (limit != null) {
+                if (limit < storage.limitMiB || (overwrite && !storage.overwrite)) dialog = StorageDialog.SETTINGS
+                else controller.configureStorage(limit, collect, overwrite)
+            }
+        }, enabled = enabled && changed && limit != null, modifier = Modifier.fillMaxWidth()) {
+            Text("Применить настройки")
+        }
+    }
+    val dismiss = { dialog = null }
+    when (dialog) {
+        StorageDialog.SETTINGS -> Confirmation("Изменить настройки памяти?",
+            "Новый лимит — $limit МиБ. " + (if (overwrite)
+                "Самые старые файлы статистики будут перезаписываться, даже если вы не передали их на ПК. " +
+                    "Если данные не помещаются, удаление может начаться сразу. "
+            else "Перезапись выключена. Если данные не помещаются, потребуется освободить место вручную. ") +
+                "Заезды и их ZIP автоматически не удаляются.", "Применить", dismiss) {
+            if (limit != null) controller.configureStorage(limit, collect, overwrite)
+        }
+        StorageDialog.TRANSFER -> Confirmation("Удалить переданные файлы?",
+            "С телефона будет безвозвратно удалена статистика из последнего пакета ($batch файлов). " +
+                "Убедитесь, что все файлы открываются на ПК. Остальные записи останутся на телефоне.",
+            "Удалить", dismiss) { controller.confirmTransfer() }
+        StorageDialog.EXPORTS -> Confirmation("Очистить копии ZIP?",
+            "Архивы заездов внутри приложения будут удалены. Сами заезды и статистика останутся на телефоне.",
+            "Очистить", dismiss) { controller.clearExports() }
+        null -> Unit
+    }
+}
+
+@Composable
+private fun Confirmation(title: String, description: String, confirm: String, dismiss: () -> Unit, action: () -> Unit) {
+    AlertDialog(onDismissRequest = dismiss, title = { Text(title) }, text = { Text(description) },
+        confirmButton = { TextButton(onClick = { dismiss(); action() }) { Text(confirm, color = TestAmber) } },
+        dismissButton = { TextButton(onClick = dismiss) { Text("Отмена") } })
+}
+
+private fun fileSize(bytes: Long): String {
+    if (bytes < 1024L) return "${bytes.coerceAtLeast(0)} Б"
+    val (unit, divisor) = if (bytes < 1_048_576L) "КиБ" to 1024L else "МиБ" to 1_048_576L
+    val tenths = ((bytes % divisor) * 10 / divisor).toInt()
+    return "${bytes / divisor},$tenths $unit"
+}
+
+@Composable
 private fun HistoryScreen(state: AppState, controller: AppController) {
+    var deleting by remember { mutableStateOf<HistoryItem?>(null) }
+    deleting?.let { item ->
+        Confirmation("Удалить заезд и его ZIP?", "${item.car} · ${item.title}\n${item.timestamp}\n\n" +
+            "Запись и её архив на телефоне будут удалены без возможности восстановления. Диагностика сохранится отдельно.",
+            "Удалить", { deleting = null }) { controller.deleteRun(item.id) }
+    }
     SectionTitle("История заездов", "${state.history.size} сохранённых записей")
     Panel {
         Text("Как передать запись", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -360,6 +567,9 @@ private fun HistoryScreen(state: AppState, controller: AppController) {
             OutlinedButton(onClick = { controller.share(item.id) },
                 enabled = !state.busy && !state.recording && !state.pendingSave,
                 modifier = Modifier.fillMaxWidth()) { Text("Поделиться ZIP") }
+            TextButton(onClick = { deleting = item }, enabled = state.storageReady && !state.busy && !state.recording) {
+                Text("Удалить заезд и его ZIP", color = MaterialTheme.colorScheme.error)
+            }
         }
     }
 }

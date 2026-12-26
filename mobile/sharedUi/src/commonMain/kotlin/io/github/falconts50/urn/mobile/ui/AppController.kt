@@ -47,6 +47,9 @@ data class HistoryItem(
 )
 
 data class AppState(
+    val storage: StorageUi = StorageUi(),
+    val diagnosticRecording: Boolean = false,
+    val rpmAvailable: Boolean = false,
     val loading: Boolean = true,
     val storageReady: Boolean = false,
     val busy: Boolean = false,
@@ -83,11 +86,18 @@ class AppController(
     private var weatherJob: Job? = null
     private var startedMonotonicMicros = 0L
     private var pendingSession: RecordedSession? = null
-    private val adapter = VLinker(buildMap {
+    private var diagnostic: DiagnosticCapture? = null
+    private var pendingDiagnostic: DiagnosticFile? = null
+    private val storage = DiagnosticStorage(platform) { usage ->
+        mutableState.update { it.copy(storage = usage) }
+    }
+    private val adapter: VLinker = VLinker(buildMap {
         platform.mfi?.let { put(AdapterMode.MFI, it) }
         platform.ble?.let { put(AdapterMode.BLE, it) }
-    }, scope, platform::monotonicMicros) { status ->
-        mutableState.update { it.copy(adapter = status) }
+    }, scope, platform::monotonicMicros, ::adapterChanged)
+    private fun adapterChanged(status: AdapterStatus) {
+        mutableState.update { it.copy(adapter = status,
+            rpmAvailable = status.phase == AdapterPhase.READY && ObdPid.RPM in adapter.supported) }
     }
     val adapterModes: Set<AdapterMode> get() = adapter.modes
     val mfiSigningWarning: String? get() = platform.mfiSigningWarning
@@ -109,6 +119,7 @@ class AppController(
     }
 
     private suspend fun load() {
+        storage.load()
         val catalog = platform.readText(CATALOG_FILE)?.let(CoreJson::decodeCatalog) ?: ProfileCatalog()
         index = platform.readText(INDEX_FILE)?.let { indexJson.decodeFromString<SessionIndex>(it) } ?: SessionIndex()
         require(index.schemaVersion == 1) { "Неподдерживаемая версия истории" }
@@ -118,9 +129,12 @@ class AppController(
         index.activeSessionId?.let { activeId ->
             val checkpoint = readSession(activeId)
             val finalized = checkpoint.markInterrupted()
-            writeSession(finalized)
+            // Older builds may already exceed the new default. Never lock the user
+            // out of storage controls or lose a valid checkpoint on recovery.
+            platform.writeText(sessionFile(activeId), withContext(workerDispatcher) { CoreJson.encodeSession(finalized) })
             val next = index.copy(sessionIds = (listOf(activeId) + index.sessionIds).distinct(), activeSessionId = null)
-            writeIndex(next)
+            platform.writeText(INDEX_FILE, indexJson.encodeToString(next))
+            storage.refresh()
             index = next
             recovered = true
         }
@@ -129,7 +143,7 @@ class AppController(
             require(session.manifest.status != SessionStatus.IN_PROGRESS) { "Незавершённая запись в истории: $id" }
             historyItem(session)
         }
-        mutableState.value = AppState(loading = false, storageReady = true, catalog = catalog, history = history, device = platform.sensors != null,
+        mutableState.value = AppState(storage = mutableState.value.storage, loading = false, storageReady = true, catalog = catalog, history = history, device = platform.sensors != null,
             notice = if (recovered) "Восстановлена сохранённая часть предыдущей записи. Её состояние отмечено в истории." else null)
     }
 
@@ -204,14 +218,14 @@ class AppController(
     }
 
     private fun changeCatalog(transform: (ProfileCatalog) -> ProfileCatalog) = action("Не удалось сохранить профиль") {
-        check(recorder == null && pendingSession == null) { "Сначала завершите сохранение записи" }
+        check(!mutableState.value.recording && !mutableState.value.pendingSave) { "Сначала завершите сохранение записи" }
         val catalog = transform(mutableState.value.catalog)
-        platform.writeText(CATALOG_FILE, CoreJson.encodeCatalog(catalog))
+        storage.record(CATALOG_FILE, CoreJson.encodeCatalog(catalog))
         mutableState.update { it.copy(catalog = catalog, notice = "Выбор сохранён для следующих записей.") }
     }
 
     fun start() = action("Не удалось начать запись") {
-        check(recorder == null && pendingSession == null) { "Сначала завершите сохранение предыдущей записи" }
+        check(!mutableState.value.recording && !mutableState.value.pendingSave) { "Сначала завершите сохранение предыдущей записи" }
         val metadata = requireNotNull(mutableState.value.catalog.selectedMetadata()) {
             "Выберите машину, место и конфигурацию"
         }
@@ -229,7 +243,16 @@ class AppController(
         // Publish data before the pointer. A failed index write never reports a started recording.
         writeSession(newRecorder.recordedSession())
         val next = index.copy(activeSessionId = sessionId)
-        writeIndex(next)
+        try {
+            writeIndex(next)
+        } catch (e: Exception) {
+            // An unreferenced initial checkpoint must not consume the next attempt's budget.
+            if (e !is CancellationException) runCatching {
+                platform.deleteRecord(sessionFile(sessionId))
+                storage.refresh()
+            }.onFailure { e.addSuppressed(it) }
+            throw e
+        }
         index = next
         recorder = newRecorder
         mutableState.update { it.copy(notice = null, error = null, readings = emptyList(), location = false, weather = false) }
@@ -319,6 +342,7 @@ class AppController(
     }
 
     fun stop() = action("Не удалось завершить запись") {
+        diagnostic?.let { finishDiagnostics(it, "USER_STOP"); return@action }
         val owner = recorder ?: return@action
         val elapsed = elapsedMillis()
         owner.advanceTo(elapsed)
@@ -328,6 +352,7 @@ class AppController(
 
     fun retrySave() = action("Не удалось сохранить запись") {
         pendingSession?.let { complete(it) }
+        pendingDiagnostic?.let { saveDiagnostics(it) }
     }
 
     private suspend fun complete(session: RecordedSession) {
@@ -347,15 +372,159 @@ class AppController(
                 notice = if (session.samples.isEmpty()) "Запись сохранена без измерений. Проверьте доступность датчиков."
                     else "Запись сохранена на телефоне. ZIP доступен на вкладке «Заезды».", error = null)
         }
+        // Committing a run and saving the optional OBD copy are independent operations.
+        if (mutableState.value.storage.collect) {
+            val file = withContext(workerDispatcher) { DiagnosticFile.fromRun(session) }
+            if (file != null) {
+                try { saveDiagnostics(file) }
+                catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    mutableState.update { it.copy(error = "Заезд сохранён. Статистика ожидает сохранения. " + detail(e)) }
+                }
+            }
+        }
     }
 
     fun share(id: String) = action("Не удалось подготовить архив") {
-        check(recorder == null) { "Сначала остановите запись" }
+        requireIdle()
         val session = readSession(id)
         val bytes = withContext(workerDispatcher) { ArchiveExporter.export(session) }
         val prefix = if (session.manifest.testFixture) "urn-test" else "urn-phone"
-        val outcome = platform.shareArchive("$prefix-${session.manifest.sessionId}.zip", bytes)
+        val outcome = storage.export("$prefix-${session.manifest.sessionId}.zip", bytes)
         mutableState.update { it.copy(notice = outcome) }
+    }
+
+    private fun requireIdle() {
+        check(recorder == null && diagnostic == null) { "Сначала остановите запись." }
+    }
+
+    fun configureStorage(limitMiB: Int, collect: Boolean, overwrite: Boolean) = action("Лимит не применён") {
+        requireIdle()
+        storage.configure(StorageSettings(limitMiB, collect, overwrite))
+        mutableState.update { it.copy(notice = "Настройки хранения сохранены.") }
+    }
+
+    fun shareDiagnostics() = action("Не удалось передать статистику") {
+        requireIdle()
+        val message = storage.share()
+        mutableState.update { it.copy(notice = message) }
+    }
+
+    fun cancelTransfer() = action("Не удалось завершить передачу") {
+        requireIdle()
+        storage.cancelTransfer()
+        mutableState.update { it.copy(notice = "Данные остались на телефоне.") }
+    }
+
+    fun confirmTransfer() = action("Не удалось удалить переданные файлы") {
+        requireIdle()
+        storage.confirmTransfer()
+        mutableState.update { it.copy(notice = "Подтверждённая партия удалена с телефона.") }
+    }
+
+    fun clearExports() = action("Не удалось очистить ZIP") {
+        requireIdle()
+        storage.clearExports()
+        mutableState.update { it.copy(notice = "Копии ZIP удалены. Записи заездов сохранены.") }
+    }
+
+    fun deleteRun(id: String) = action("Не удалось удалить заезд") {
+        requireIdle()
+        requireSafeId(id)
+        check(id in index.sessionIds && id != index.activeSessionId && id != pendingSession?.manifest?.sessionId)
+        val zip = if (mutableState.value.history.single { it.id == id }.testFixture) "urn-test-$id.zip" else "urn-phone-$id.zip"
+        val previous = index
+        val next = previous.copy(sessionIds = previous.sessionIds - id)
+        if (zip in platform.dataFiles().exports) platform.deleteExport(zip)
+        writeIndex(next)
+        try {
+            platform.deleteRecord(sessionFile(id))
+        } catch (e: Exception) {
+            platform.writeText(INDEX_FILE, indexJson.encodeToString(previous))
+            throw e
+        }
+        index = next
+        mutableState.update { it.copy(history = it.history.filterNot { h -> h.id == id }, notice = "Заезд и его ZIP удалены.") }
+        storage.refresh()
+    }
+
+    fun startDiagnostics() = action("Не удалось начать диагностику") {
+        requireIdle()
+        val state = mutableState.value
+        check(!state.pendingSave) { "Сначала сохраните предыдущую запись." }
+        val car = requireNotNull(state.catalog.vehicles.find { it.id == state.catalog.selectedVehicleId }) {
+            "Выберите автомобиль."
+        }
+        check(state.device && state.rpmAvailable) { "Подключите vLinker MS и проверьте доступность оборотов." }
+        val mode = requireNotNull(state.adapter.mode)
+        startedMonotonicMicros = platform.monotonicMicros()
+        val owner = DiagnosticCapture(platform.newId().also(::requireSafeId), car, platform.epochMillis(),
+            startedMonotonicMicros, platform.platformName, mode)
+        diagnostic = owner
+        mutableState.update { it.copy(recording = true, diagnosticRecording = true, elapsedMillis = 0,
+            readings = emptyList(), sampleCount = 0, notice = null, adapterConnected = null) }
+        try {
+            adapter.startDiagnostics(owner::add) { requestDiagnosticStop(owner, "ADAPTER_LOST") }
+        } catch (e: Exception) {
+            diagnostic = null
+            adapter.stop()
+            mutableState.update { it.copy(recording = false, diagnosticRecording = false) }
+            throw e
+        }
+        scope.launch {
+            while (diagnostic === owner) {
+                delay(100)
+                if (diagnostic !== owner) break
+                val elapsed = elapsedMillis()
+                if (elapsed >= 60_000 || owner.count >= 20_000) {
+                    requestDiagnosticStop(owner, if (elapsed >= 60_000) "DURATION_LIMIT" else "SAMPLE_LIMIT")
+                    break
+                }
+                val readings = owner.latest.map { (pid, value) ->
+                    val (number, unit) = displayNumber(pid.channel, value)
+                    ReadingUi(pid.channel.label, number, unit, false)
+                }
+                mutableState.update { it.copy(elapsedMillis = elapsed, sampleCount = owner.count, readings = readings) }
+            }
+        }
+    }
+
+    private fun requestDiagnosticStop(owner: DiagnosticCapture, reason: String) {
+        scope.launch {
+            gate.withLock {
+                if (diagnostic !== owner) return@withLock
+                mutableState.update { it.copy(busy = true) }
+                try { finishDiagnostics(owner, reason) }
+                catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    mutableState.update { it.copy(error = "Диагностика остановлена. " + detail(e)) }
+                } finally { mutableState.update { it.copy(busy = false) } }
+            }
+        }
+    }
+
+    private suspend fun finishDiagnostics(owner: DiagnosticCapture, reason: String) {
+        val file = owner.finish(elapsedMillis(), reason, adapter.diagnosticRpmMisses)
+        diagnostic = null
+        if (reason != "ADAPTER_LOST") adapter.stop()
+        mutableState.update { it.copy(recording = false, diagnosticRecording = false, readings = emptyList(),
+            elapsedMillis = file?.durationMillis ?: 0L, sampleCount = owner.count) }
+        if (file == null) {
+            mutableState.update { it.copy(error = "Нет ответов с оборотами. Файл статистики не создан.") }
+        } else saveDiagnostics(file)
+    }
+
+    private suspend fun saveDiagnostics(file: DiagnosticFile) {
+        pendingDiagnostic = file
+        mutableState.update { it.copy(pendingSave = true) }
+        storage.diagnostic(file.name, withContext(workerDispatcher) { file.encode() })
+        pendingDiagnostic = null
+        val label = when {
+            file.kind == "RUN" -> "Заезд и статистика сохранены."
+            file.stopReason == "ADAPTER_LOST" -> "Связь прервана. Полученная часть диагностики сохранена."
+            else -> "Диагностика сохранена."
+        }
+        mutableState.update { it.copy(pendingSave = false, notice = "$label Передать статистику на ПК можно в «Диагностике».") }
     }
 
     fun dismissMessage() { mutableState.update { it.copy(error = null, notice = null) } }
@@ -417,9 +586,11 @@ class AppController(
     private suspend fun writeSession(session: RecordedSession) {
         val id = session.manifest.sessionId.also(::requireSafeId)
         val encoded = withContext(workerDispatcher) { CoreJson.encodeSession(session) }
-        platform.writeText(sessionFile(id), encoded)
+        // Leave room for the index and the interruption event of a durable checkpoint.
+        val reserve = if (session.manifest.status == SessionStatus.IN_PROGRESS) 2048L else 0L
+        storage.record(sessionFile(id), encoded, reserve)
     }
-    private suspend fun writeIndex(value: SessionIndex) = platform.writeText(INDEX_FILE, indexJson.encodeToString(value))
+    private suspend fun writeIndex(value: SessionIndex) = storage.record(INDEX_FILE, indexJson.encodeToString(value))
     private fun elapsedMillis() = (platform.monotonicMicros() - startedMonotonicMicros).coerceAtLeast(0L).let { (it + 999L) / 1_000L }
     fun close() { stopSensors(); scope.cancel() }
 
