@@ -88,6 +88,10 @@ fun UrnApp(platform: AppPlatform) {
                     Column(Modifier.widthIn(max = 680.dp).fillMaxWidth()
                         .imePadding().verticalScroll(scroll).padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        if (state.pendingSave && !state.busy) {
+                            Text("Освободите место или увеличьте лимит в «Диагностике» и повторите сохранение. " +
+                                "При закрытии приложения несохранённые данные могут потеряться.", color = TestAmber)
+                        }
                         if (message != null) MessageCard(message, state.error != null, controller::dismissMessage)
                         when (screen) {
                             Screen.RECORD -> RecordScreen(state, controller) { screen = Screen.PROFILES }
@@ -540,7 +544,7 @@ private fun HistoryScreen(state: AppState, controller: AppController) {
     var deleting by remember { mutableStateOf<HistoryItem?>(null) }
     deleting?.let { item ->
         Confirmation("Удалить заезд и его ZIP?", "${item.car} · ${item.title}\n${item.timestamp}\n\n" +
-            "Запись и её архив на телефоне будут удалены без возможности восстановления. Диагностика сохранится отдельно.",
+            "Запись и её архив на телефоне будут удалены без возможности восстановления. Уже сохранённые файлы статистики останутся на телефоне.",
             "Удалить", { deleting = null }) { controller.deleteRun(item.id) }
     }
     SectionTitle("История заездов", "${state.history.size} сохранённых записей")
@@ -579,7 +583,9 @@ private fun HistoryScreen(state: AppState, controller: AppController) {
             OutlinedButton(onClick = { controller.share(item.id) },
                 enabled = !state.busy && !state.recording && !state.pendingSave,
                 modifier = Modifier.fillMaxWidth()) { Text("Поделиться ZIP") }
-            TextButton(onClick = { deleting = item }, enabled = state.storageReady && !state.busy && !state.recording) {
+            if (state.pendingRunId == item.id) {
+                Text("Сохраните статистику перед удалением этого заезда.", color = TestAmber)
+            } else TextButton(onClick = { deleting = item }, enabled = state.storageReady && !state.busy && !state.recording) {
                 Text("Удалить заезд и его ZIP", color = MaterialTheme.colorScheme.error)
             }
         }

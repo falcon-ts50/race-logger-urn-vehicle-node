@@ -66,6 +66,7 @@ data class AppState(
     val sampleCount: Int = 0,
     val history: List<HistoryItem> = emptyList(),
     val pendingSave: Boolean = false,
+    val pendingRunId: String? = null,
     val error: String? = null,
     val notice: String? = null,
 )
@@ -351,7 +352,7 @@ class AppController(
     }
 
     fun retrySave() = action("Не удалось сохранить запись") {
-        pendingSession?.let { complete(it) }
+        pendingSession?.let { complete(it); return@action }
         pendingDiagnostic?.let { saveDiagnostics(it) }
     }
 
@@ -432,6 +433,7 @@ class AppController(
         requireIdle()
         requireSafeId(id)
         check(id in index.sessionIds && id != index.activeSessionId && id != pendingSession?.manifest?.sessionId)
+        check(id != pendingDiagnostic?.sessionId) { "Сначала сохраните статистику этого заезда." }
         val zip = if (mutableState.value.history.single { it.id == id }.testFixture) "urn-test-$id.zip" else "urn-phone-$id.zip"
         val previous = index
         val next = previous.copy(sessionIds = previous.sessionIds - id)
@@ -518,7 +520,7 @@ class AppController(
 
     private suspend fun saveDiagnostics(file: DiagnosticFile) {
         pendingDiagnostic = file
-        mutableState.update { it.copy(pendingSave = true) }
+        mutableState.update { it.copy(pendingSave = true, pendingRunId = file.sessionId.takeIf { file.kind == "RUN" }) }
         withContext(kotlinx.coroutines.NonCancellable) {
             storage.diagnostic(file.name, withContext(workerDispatcher) { file.encode() })
         }
@@ -528,7 +530,7 @@ class AppController(
             file.stopReason == "ADAPTER_LOST" -> "Связь прервана. Полученная часть диагностики сохранена."
             else -> "Диагностика сохранена."
         }
-        mutableState.update { it.copy(pendingSave = false, notice = "$label Передать статистику на ПК можно в «Диагностике».") }
+        mutableState.update { it.copy(pendingSave = false, pendingRunId = null, notice = "$label Передать статистику на ПК можно в «Диагностике».") }
     }
 
     fun dismissMessage() { mutableState.update { it.copy(error = null, notice = null) } }

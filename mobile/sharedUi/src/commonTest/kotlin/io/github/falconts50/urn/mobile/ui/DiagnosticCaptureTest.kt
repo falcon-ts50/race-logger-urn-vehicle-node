@@ -18,6 +18,8 @@ class DiagnosticCaptureTest {
         var micros = 8_000_000L
         var phone: PhoneSink? = null
         var gpsRequested = false
+        var failDiagnostic = false
+        override suspend fun deleteRecord(name: String) { requireNotNull(records.remove(name)) }
         private var serial = 0
 
         override fun newId() = "capture-${++serial}"
@@ -38,6 +40,7 @@ class DiagnosticCaptureTest {
         )
         override suspend fun writeDiagnostic(name: String, contents: String) {
             assertTrue(diagnosticFileName.matches(name))
+            check(!failDiagnostic) { "No space" }
             diagnostics[name] = contents
         }
         override suspend fun shareArchive(fileName: String, bytes: ByteArray): String = fail("Unexpected export")
@@ -170,6 +173,37 @@ class DiagnosticCaptureTest {
             assertEquals("ADAPTER_LOST", json.getValue("stopReason").jsonPrimitive.content)
             assertEquals(200.0, json.getValue("samples").jsonArray.single().jsonObject.getValue("value").jsonPrimitive.double)
             assertEquals(1, app.state.value.storage.diagnostics)
+        }
+    }
+
+    @Test
+    fun runWithPendingStatisticsCannotBeRemovedUntilRetrySucceeds() = runTest {
+        withController { app, platform ->
+            app.addVenue("Track"); runCurrent()
+            app.addLayout("Layout"); runCurrent()
+            app.configureStorage(1, true, false); runCurrent()
+            app.start(); runCurrent()
+            app.stop(); runCurrent()
+            val old = app.state.value.history.single().id
+            connect(app, platform)
+            app.start(); runCurrent()
+            answer(platform, "010C", "410C0FA0")
+            platform.failDiagnostic = true
+            app.stop(); runCurrent()
+            val id = app.state.value.history.first().id
+            assertEquals(id, app.state.value.pendingRunId)
+            app.deleteRun(id); runCurrent()
+            assertTrue("session-$id.json" in platform.records)
+            assertNotNull(app.state.value.error)
+            app.deleteRun(old); runCurrent()
+            assertEquals(id, app.state.value.history.single().id)
+            platform.failDiagnostic = false
+            app.retrySave(); runCurrent()
+            assertFalse(app.state.value.pendingSave)
+            assertNull(app.state.value.pendingRunId)
+            app.deleteRun(id); runCurrent()
+            assertTrue(app.state.value.history.isEmpty())
+            assertEquals(id, platform.diagnostic("RUN").getValue("sessionId").jsonPrimitive.content)
         }
     }
 
