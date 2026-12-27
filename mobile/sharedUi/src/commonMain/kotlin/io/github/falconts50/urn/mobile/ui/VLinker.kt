@@ -4,8 +4,10 @@ import io.github.falconts50.urn.mobile.core.ChannelDefinition
 import io.github.falconts50.urn.mobile.core.StreamKind
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -45,6 +47,9 @@ data class AdapterStatus(
 
 internal const val ADAPTER = "vehicle-adapter"
 private const val PERIOD_MS = 100L
+private const val DIAGNOSTIC_RPM_PERIOD_US = 5_000L
+private const val RPM_PER_CONTEXT_REQUEST = 4
+private const val MAX_CONSECUTIVE_MISSES = 20
 
 /** Only standard read requests are allowed. Values leave the decoder in archive units. */
 internal enum class ObdPid(val request: String, semantic: String, label: String, unit: String, private val digits: Int,
@@ -52,7 +57,10 @@ internal enum class ObdPid(val request: String, semantic: String, label: String,
     RPM("010C", "engine.rpm", "Обороты двигателя", "rpm", 4),
     SPEED("010D", "vehicle.speed", "Скорость ЭБУ", "m/s", 2),
     AMBIENT("0146", "environment.temperature", "Наружная температура · ЭБУ", "°C", 2, 5_000L),
-    BARO("0133", "environment.pressure", "Атмосферное давление · ЭБУ", "hPa", 2, 5_000L);
+    BARO("0133", "environment.pressure", "Атмосферное давление · ЭБУ", "hPa", 2, 5_000L),
+    VOLTAGE("0142", "ecu.voltage", "Напряжение ЭБУ", "V", 4, 250L),
+    COOLANT("0105", "engine.coolantTemperature", "Температура ОЖ", "°C", 2, 5_000L),
+    OIL("015C", "engine.oilTemperature", "Температура масла", "°C", 2, 5_000L);
 
     val channel = ChannelDefinition("adapter.$semantic", ADAPTER, semantic, label, unit, StreamKind.VEHICLE,
         capabilityEvidence = "OBD_RESPONSE_$request", nominalRateHz = 1000.0 / periodMs)
@@ -67,8 +75,9 @@ internal enum class ObdPid(val request: String, semantic: String, label: String,
         return when (this) {
             RPM -> raw / 4.0
             SPEED -> raw / 3.6
-            AMBIENT -> raw - 40.0
+            AMBIENT, COOLANT, OIL -> raw - 40.0
             BARO -> if (raw > 0) raw * 10.0 else null
+            VOLTAGE -> raw / 1000.0
         }
     }
 }
@@ -85,9 +94,18 @@ internal class VLinker(
         set(value) { field = value; changed(value) }
     private var sink: AdapterSink? = null
     private var job: Job? = null
-    private var pending: CompletableDeferred<String>? = null
+    private data class Reply(val receivedUs: Long, val lines: List<String>)
+    private class Request(val command: String) {
+        val result = CompletableDeferred<Reply>()
+    }
+
+    private var pending: Request? = null
     private val buffer = StringBuilder()
     private var capture: PhoneCapture? = null
+    private var diagnosticLost: (() -> Unit)? = null
+    /** Invalid or missing RPM values in completed replies, not a count of lost ECU samples. */
+    var diagnosticRpmMisses: Int = 0
+        private set
     var supported = emptyList<ObdPid>()
         private set
 
@@ -140,16 +158,17 @@ internal class VLinker(
         job = scope.launch {
             // MIC3X2X DS 2.3.20 Appendix A. Try CAN first with auto-search, without saving a protocol.
             for (command in listOf("ATD", "ATE0", "ATL0", "ATS0", "ATH0", "ATM0", "ATCAF1", "ATTPA6")) {
-                val lines = exchange(command) ?: return@launch
-                if (lines != listOf("OK")) {
+                val reply = exchange(command) ?: return@launch
+                if (reply.lines != listOf("OK")) {
                     fail("vLinker MS отклонил команду $command.")
                     return@launch
                 }
             }
             val verified = mutableListOf<ObdPid>()
-            for (pid in ObdPid.entries) {
-                val lines = exchange(pid.request, 15_000) ?: return@launch
-                if (pid.decode(lines) != null) verified.add(pid)
+            // Don't probe optional diagnostic PIDs in the normal run workflow.
+            for (pid in listOf(ObdPid.RPM, ObdPid.SPEED, ObdPid.AMBIENT, ObdPid.BARO)) {
+                val reply = exchange(pid.request, 15_000) ?: return@launch
+                if (pid.decode(reply.lines) != null) verified.add(pid)
             }
             if (verified.isEmpty()) {
                 fail("Нет однозначного ответа ЭБУ по доступным параметрам. Проверьте зажигание.")
@@ -178,9 +197,9 @@ internal class VLinker(
                     if (due.getValue(pid) > cycleStart) continue
                     // Keep equal-rate PIDs on the same cycle even when their replies take different times.
                     due[pid] = cycleStart + pid.periodMs * 1000
-                    val lines = exchange(pid.request) ?: return@launch
-                    val value = pid.decode(lines)
-                    owner.vehicle(pid, nowUs(), value)
+                    val reply = exchange(pid.request) ?: return@launch
+                    val value = pid.decode(reply.lines)
+                    owner.vehicle(pid, reply.receivedUs, value)
                     if (value != null) answered = true
                 }
                 emptyCycles = if (answered) 0 else emptyCycles + 1
@@ -194,17 +213,78 @@ internal class VLinker(
         }
     }
 
-    private suspend fun exchange(command: String, timeoutMs: Long = 3_000): List<String>? {
-        val reply = CompletableDeferred<String>()
-        pending = reply
+    /**
+     * Foreground, one outstanding request at a time. Timestamps are monotonic phone
+     * microseconds at prompt receipt. They are neither ECU timestamps nor crank angles.
+     * The owner supplies the session deadline and calls stop() on backgrounding.
+     */
+    internal fun startDiagnostics(onValue: (ObdPid, Long, Double) -> Unit, onLost: () -> Unit) {
+        check(status.phase == AdapterPhase.READY && ObdPid.RPM in supported) {
+            "Подключите адаптер и проверьте доступность оборотов двигателя."
+        }
+        diagnosticRpmMisses = 0
+        diagnosticLost = onLost
+        status = status.copy(phase = AdapterPhase.RECORDING, message = "Диагностика · приоритет оборотов двигателя")
+        // Assign before starting, even if an immediate transport write fails synchronously.
+        job = scope.launch(start = CoroutineStart.LAZY) {
+            val context = listOf(ObdPid.VOLTAGE, ObdPid.COOLANT, ObdPid.OIL) + supported.filterNot { it == ObdPid.RPM }
+            val due = context.associateWith { 0L }.toMutableMap()
+            var misses = 0
+            var rpmCount = 0
+            while (isActive) {
+                val startUs = nowUs()
+                val reply = exchange(ObdPid.RPM.request) ?: return@launch
+                val rpm = ObdPid.RPM.decode(reply.lines)
+                if (rpm == null) {
+                    diagnosticRpmMisses++
+                    // Allow brief ECU interruptions around cranking without creating zeroes.
+                    if (++misses >= MAX_CONSECUTIVE_MISSES) {
+                        fail("ЭБУ перестал возвращать обороты двигателя.")
+                        return@launch
+                    }
+                    delay(100)
+                    continue
+                }
+                misses = 0
+                onValue(ObdPid.RPM, reply.receivedUs, rpm)
+                if (!isActive) return@launch
+                // Reserve the cranking window for RPM. At standstill or above cranking
+                // speed, interleave at most one overdue context request per four RPMs.
+                rpmCount++
+                if ((rpm == 0.0 || rpm > 500.0) && rpmCount >= RPM_PER_CONTEXT_REQUEST) {
+                    val next = due.minByOrNull { it.value }
+                    if (next != null && next.value <= reply.receivedUs) {
+                        rpmCount = 0
+                        val pid = next.key
+                        val extra = exchange(pid.request) ?: return@launch
+                        val value = pid.decode(extra.lines)
+                        if (value == null) {
+                            due.remove(pid) // Don't repeatedly stall RPM for an unavailable channel.
+                        } else {
+                            val periodMs = if (pid == ObdPid.SPEED) 1_000L else pid.periodMs
+                            due[pid] = extra.receivedUs + periodMs * 1_000L
+                            onValue(pid, extra.receivedUs, value)
+                        }
+                    }
+                }
+                // Bound request rate, yield the main thread, never replay a backlog.
+                delay(((startUs + DIAGNOSTIC_RPM_PERIOD_US - nowUs() + 999) / 1000).coerceAtLeast(1L))
+            }
+        }
+        job?.start()
+    }
+
+    private suspend fun exchange(command: String, timeoutMs: Long = 3_000): Reply? {
+        val request = Request(command)
+        pending = request
         if (transport?.write(command + "\r") != true) {
-            if (pending !== reply) return null // The native transport already signalled failure.
+            if (pending !== request) return null // The native transport already signalled failure.
             fail("Не удалось передать запрос $command по ${status.mode?.label}.")
             return null
         }
-        val raw = withTimeoutOrNull(timeoutMs) { reply.await() }
+        val reply = withTimeoutOrNull(timeoutMs) { request.result.await() }
         pending = null
-        if (raw == null) {
+        if (reply == null) {
             // A late prompt cannot be safely matched to another request on this connection.
             val hint = if (command == "ATD" && status.mode == AdapterMode.MFI)
                 "Канал MFi открыт, но адаптер не подтвердил первую команду. Закройте другие OBD-приложения."
@@ -212,27 +292,30 @@ internal class VLinker(
             fail("Нет ответа на $command. $hint")
             return null
         }
-        return raw.lineSequence().map {
-            it.uppercase().replace(" ", "").trim().removePrefix("SEARCHING...")
-        }.filter { it.isNotEmpty() && it != command }.toList()
+        return reply
     }
 
     fun received(value: String) {
-        val reply = pending ?: return
+        val request = pending ?: return
         if (buffer.length + value.length > 1024) return fail("Слишком длинный ответ vLinker MS.")
         buffer.append(value)
         val end = buffer.indexOf('>')
         if (end < 0) return
         if (buffer.substring(end + 1).isNotBlank()) return fail("Нарушена последовательность ответов vLinker MS.")
-        val raw = buffer.substring(0, end)
+        val receivedUs = nowUs()
+        val lines = buffer.substring(0, end).lineSequence().map {
+            it.uppercase().replace(" ", "").trim().removePrefix("SEARCHING...")
+        }.filter { it.isNotEmpty() && it != request.command }.toList()
         buffer.clear()
         pending = null
-        reply.complete(raw)
+        request.result.complete(Reply(receivedUs, lines))
     }
 
     fun fail(message: String) {
         capture?.adapterLost(nowUs())
+        val onLost = diagnosticLost
         stop(AdapterStatus(AdapterPhase.FAILED, status.mode, message = message))
+        onLost?.invoke()
     }
 
     fun stop(next: AdapterStatus = AdapterStatus()) {
@@ -244,6 +327,7 @@ internal class VLinker(
         pending = null
         buffer.clear()
         capture = null
+        diagnosticLost = null
         supported = emptyList()
         transport?.stop()
         transport = null

@@ -9,6 +9,9 @@ import androidx.core.content.FileProvider
 import java.io.File
 import java.io.IOException
 import java.net.URL
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -20,7 +23,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/** Local, private storage. Sharing grants access to one exported archive, not all recordings. */
+/** Private storage. The recipient gets read access to the selected URIs only. */
 class AndroidAppPlatform(
     private val context: Context,
     override val sensors: PhoneSensors,
@@ -30,6 +33,7 @@ class AndroidAppPlatform(
     private val storageMutex = Mutex()
     private val records = File(context.filesDir, "records")
     private val exports = File(context.filesDir, "exports")
+    private val diagnostics = File(context.filesDir, "diagnostics")
 
     override fun newId(): String = UUID.randomUUID().toString()
     override fun epochMillis(): Long = System.currentTimeMillis()
@@ -105,14 +109,85 @@ class AndroidAppPlatform(
         return "Открыто меню «Поделиться». Архив также сохранён внутри приложения."
     }
 
-    private fun safeFile(directory: File, name: String): File {
-        require(name.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}"))) {
-            "Некорректное имя файла"
+    override suspend fun dataFiles(): DataFiles = withContext(Dispatchers.IO) {
+        storageMutex.withLock {
+            DataFiles(fileSizes(records), fileSizes(exports), fileSizes(diagnostics))
         }
+    }
+
+    override suspend fun writeDiagnostic(name: String, contents: String) = withContext(Dispatchers.IO) {
+        require(diagnosticFileName.matches(name)) { "Некорректное имя файла диагностики" }
+        storageMutex.withLock {
+            writeAtomically(safeFile(diagnostics, name), contents.encodeToByteArray())
+        }
+    }
+
+    override suspend fun deleteDiagnostic(name: String) = remove(diagnostics, name, diagnosticFileName)
+    override suspend fun deleteExport(name: String) = remove(exports, name, runExportFileName)
+    override suspend fun deleteRecord(name: String) = remove(records, name, runRecordFileName)
+
+    private suspend fun remove(directory: File, name: String, pattern: Regex) = withContext(Dispatchers.IO) {
+        storageMutex.withLock {
+            Files.delete(existingFile(directory, name, pattern).toPath())
+        }
+    }
+
+    override suspend fun shareDiagnostics(names: List<String>): String {
+        require(names.isNotEmpty()) { "Нет файлов для передачи" }
+        val uris = withContext(Dispatchers.IO) {
+            storageMutex.withLock {
+                names.distinct().map { name ->
+                    val file = existingFile(diagnostics, name, diagnosticFileName)
+                    FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+                }
+            }
+        }
+        withContext(Dispatchers.Main) {
+            val send = if (uris.size == 1) {
+                Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris.first())
+            } else {
+                Intent(Intent.ACTION_SEND_MULTIPLE)
+                    .putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+            }
+            send.type = "application/json"
+            send.clipData = ClipData.newRawUri("Диагностика Race Logger URN", uris.first()).apply {
+                uris.drop(1).forEach { addItem(ClipData.Item(it)) }
+            }
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            context.startActivity(Intent.createChooser(send, "Передать статистику на компьютер"))
+        }
+        return "Открыто меню «Поделиться». Проверьте получение файлов на компьютере перед удалением."
+    }
+
+    private fun fileSizes(directory: File): Map<String, Long> = buildMap {
+        ensureDirectory(directory)
+        val entries = directory.listFiles() ?: throw IOException("Не удалось прочитать каталог ${directory.name}")
+        for (file in entries) {
+            val attrs = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+            if (attrs.isRegularFile) put(file.name, attrs.size())
+        }
+    }
+
+    private fun existingFile(directory: File, name: String, pattern: Regex): File {
+        require(pattern.matches(name)) { "Некорректное имя файла" }
+        val file = safeFile(directory, name)
+        check(Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)) { "Файл недоступен: $name" }
+        return file
+    }
+
+    private fun ensureDirectory(directory: File) {
         if (!directory.exists() && !directory.mkdirs()) {
             throw IOException("Не удалось создать каталог записей")
         }
-        return File(directory, name)
+        check(Files.isDirectory(directory.toPath(), LinkOption.NOFOLLOW_LINKS)) { "Недоступен каталог ${directory.name}" }
+    }
+
+    private fun safeFile(directory: File, name: String): File {
+        require(storageLeafName.matches(name) || (directory == diagnostics && diagnosticFileName.matches(name))) {
+            "Некорректное имя файла"
+        }
+        ensureDirectory(directory)
+        return File(directory, name).also { check(!Files.isSymbolicLink(it.toPath())) }
     }
 
     private fun writeAtomically(file: File, bytes: ByteArray) {
@@ -125,5 +200,7 @@ class AndroidAppPlatform(
             atomic.failWrite(output)
             throw error
         }
+        // Some Android versions only log failures to rename the temporary file.
+        check(Files.size(file.toPath()) == bytes.size.toLong()) { "Не удалось сохранить файл: ${file.name}" }
     }
 }
