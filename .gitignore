@@ -24,3 +24,8 @@ Thumbs.db
 **/xcuserdata/
 **/DerivedData/
 *.xcuserstate
+# Apple signing material
+*.p8
+*.p12
+*.mobileprovision
+*.xcarchive/
