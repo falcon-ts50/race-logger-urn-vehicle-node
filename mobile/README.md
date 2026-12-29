@@ -95,6 +95,8 @@ The [Mobile workflow](../.github/workflows/mobile.yml) runs the shared tests, va
 
 Check the workflow result for the commit you intend to use. Installation and sensor behaviour still need verification on a physical phone. See the [iPhone setup guide](../docs/IOS-FIRST-TEST.md) for testing without a Mac of your own.
 
+For internal TestFlight distribution, follow the [team setup guide in Russian](../docs/TESTFLIGHT.md). The separate [TestFlight workflow](../.github/workflows/testflight.yml) checks a Release archive without Apple credentials by default. Only a manual upload from `main` can send a signed build to Apple.
+
 ### Test without sensors
 
 Select a source marked **Тест** (test). These modes label all readings as synthetic in the history, manifest and interface. Record 35 seconds in each adapter simulation. Vehicle readings should drop out from 20 to 30 seconds while phone readings continue in the same session. The test coordinates near 0°, 0° are unrelated to the selected track.
@@ -213,6 +215,8 @@ xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp \
 Проверь результат сборки для нужного коммита. Установку и работу датчиков нужно отдельно проверить на реальном телефоне.
 
 Инструкции для iPhone без собственного Mac находятся в [IOS-FIRST-TEST.md](../docs/IOS-FIRST-TEST.md).
+
+Для установки через [внутренний TestFlight](../docs/TESTFLIGHT.md) нужен доступ к команде Apple Developer Program. Отдельный [сценарий TestFlight](../.github/workflows/testflight.yml) по умолчанию проверяет архив Release без доступа к аккаунту Apple. Подписанную сборку можно отправить вручную из `main`.
 
 ### Проверка без датчиков
 
