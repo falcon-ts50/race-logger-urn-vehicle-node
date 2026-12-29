@@ -1,5 +1,7 @@
 # Первый запуск мобильного Race Logger URN на iPhone
 
+Для установки с обновлениями через TestFlight см. [настройку внутреннего тестирования](TESTFLIGHT.md). Для этого варианта нужен доступ к команде Apple Developer Program.
+
 ## Сборка для iPhone 0.1.1
 
 1. Откройте [workflow Mobile](https://github.com/falcon-ts50/race-logger-urn-vehicle-node/actions/workflows/mobile.yml) и выберите успешную сборку **0.1.1 (4)** для проверки MFi. В [первом тестовом релизе](https://github.com/falcon-ts50/race-logger-urn-vehicle-node/releases/tag/mobile-v0.1.1-test.1) **0.1.1 (3)** адаптер работает только через BLE. Скачайте артефакт `urn-mobile-ios-unsigned-<commit>`.

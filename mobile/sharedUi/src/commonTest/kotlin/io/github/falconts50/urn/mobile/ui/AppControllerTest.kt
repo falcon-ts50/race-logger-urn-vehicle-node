@@ -338,6 +338,8 @@ class AppControllerTest {
             assertEquals(6, session.samples.size)
             val fix = session.samples.first { it.channelId == "position.latitude" }
             assertEquals(199_000L, fix.timeUs)
+            assertEquals("elapsed-realtime", fix.clockId)
+            assertEquals(9_199_000L, fix.sourceTimeUs)
             assertEquals(200_000L, fix.receivedTimeUs)
             assertEquals(fix.timeUs, session.events.single {
                 it.sourceId == "location" && it.state == AcquisitionState.RECEIVING
@@ -350,19 +352,28 @@ class AppControllerTest {
     }
 
     @Test
-    fun iosLocationHasSeparateEpochClockAndMotionKeepsItsOwnTime() {
+    fun iosKeepsElapsedSensorAndAdapterTimesAndLocationEpoch() {
         val epoch = 1_797_508_800_000L
         val venue = VenueProfile("venue", "Venue")
         val metadata = SessionMetadata(VehicleProfile("car", "Car"), venue, LayoutProfile("layout", venue.id, "Layout"))
-        val capture = PhoneCapture("id", epoch, 55_000_000, RecorderPlatform.IOS, metadata, true)
+        val capture = PhoneCapture("id", epoch, 55_000_000, RecorderPlatform.IOS, metadata, true,
+            listOf(ObdPid.RPM), AirSignal.PRESSURE.bit, adapterMode = AdapterMode.MFI)
         capture.location(epoch * 1000 - 200, 55_010_000, 5.0, 10.0, 4.0, 2.0)
         capture.vector("gyroscope", 55_012_345, 55_020_000, 0.1, 0.2, 0.3)
+        capture.environment(AirSignal.PRESSURE, 55_016_000, 55_021_000, 1000.0)
+        capture.vehicle(ObdPid.RPM, 55_025_000, 800.0)
         capture.location(epoch * 1000 + 30_000, 55_035_000, 5.0, 10.0, 4.0, 2.0)
+        val checkpoint = capture.recordedSession()
+        assertEquals("session-elapsed", checkpoint.manifest.clockId)
+        assertEquals(checkpoint, CoreJson.decodeSession(CoreJson.encodeSession(checkpoint)))
         val result = capture.finish(50)
         result.validate()
-        assertEquals(7, result.samples.size)
-        assertEquals("system-uptime", result.samples.first().clockId)
-        assertEquals(12_345L, result.samples.first().timeUs)
+        assertEquals(9, result.samples.size)
+        val elapsed = result.samples.filter { it.sourceId != "location" }
+        assertTrue(elapsed.all { it.clockId == "session-elapsed" && it.timeUs == it.sourceTimeUs })
+        assertEquals(listOf(12_345L, 12_345L, 12_345L, 16_000L, 25_000L), elapsed.map { it.timeUs })
+        assertEquals(20_000L, elapsed.first().receivedTimeUs)
+        assertEquals(25_000L, assertNotNull(DiagnosticFile.fromRun(result)).samples.single().timeUs)
         assertEquals("unix-epoch", result.samples.last().clockId)
         assertEquals(epoch * 1000 + 30_000, result.samples.last().sourceTimeUs)
         assertEquals(30_000L, result.samples.last().timeUs)
