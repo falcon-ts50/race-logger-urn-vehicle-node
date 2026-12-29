@@ -1,5 +1,6 @@
 package io.github.falconts50.urn.mobile.core
 
+import kotlinx.serialization.encodeToString
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -30,6 +31,30 @@ class TelemetryRecorderTest {
         assertEquals(listOf(sample), session.samples)
         session.validate()
         assertTrue(ArchiveExporter.entries(session).getValue("README.txt").decodeToString().startsWith("Device capture:"))
+    }
+
+    @Test
+    fun recoveredIosUptimeIsRebasedForExportWithoutChangingTheOriginal() {
+        val clock = "system-uptime"
+        val manifest = SessionManifest("old-ios", 1000, RecorderPlatform.IOS, testMetadata(), null,
+            listOf(source.copy(clockId = clock)), testFixture = false, clockId = clock)
+        val recorder = TelemetryRecorder(manifest, listOf(channel))
+        recorder.recordEvent(RecordingEvent(0, "SOURCE_STATE", source.id, AcquisitionState.RECEIVING), 0)
+        val old = TelemetrySample("speed", "device", 10_000, value = 42.0, sourceTimeUs = 9_000_000,
+            receivedTimeUs = 12_000, clockId = clock)
+        assertTrue(recorder.appendSamples(listOf(old), 12))
+        val checkpoint = CoreJson.format.encodeToString(recorder.recordedSession())
+        val recovered = CoreJson.decodeSession(checkpoint).markInterrupted()
+        val entries = ArchiveExporter.entries(recovered)
+        val exported = CoreJson.format.decodeFromString<SessionManifest>(entries.getValue("manifest.json").decodeToString())
+        assertEquals("session-elapsed", exported.clockId)
+        assertEquals(exported.clockId, exported.sources.single().clockId)
+        assertTrue(entries.getValue("vehicle.csv").decodeToString().contains("10000,10000,12000,session-elapsed,speed,device,"))
+        val saved = CoreJson.decodeSession(CoreJson.encodeSession(recovered))
+        assertEquals(exported, saved.manifest)
+        assertEquals(old.copy(sourceTimeUs = old.timeUs, clockId = exported.clockId), saved.samples.single())
+        assertEquals(old, recovered.samples.single())
+        assertEquals(clock, recovered.manifest.sources.single().clockId)
     }
 
     @Test

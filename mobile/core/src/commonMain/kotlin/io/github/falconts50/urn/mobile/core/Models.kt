@@ -113,6 +113,8 @@ enum class SessionStatus { IN_PROGRESS, COMPLETED, INTERRUPTED }
 @Serializable
 enum class AcquisitionState { RECEIVING, DISCONNECTED, STOPPED }
 
+const val SESSION_ELAPSED_CLOCK = "session-elapsed"
+
 @Serializable
 data class SourceDescriptor(
     val id: String,
@@ -238,6 +240,24 @@ data class RecordedSession(
         require(diagnostics.durationMillis in 0..diagnostics.recordingLimitMillis)
         require(samples.size <= diagnostics.recordingLimitSamples)
     }
+}
+
+/** Older iOS captures already have the exact session-relative observation time in timeUs. */
+internal fun RecordedSession.withoutIosUptime(): RecordedSession {
+    if (manifest.platform != RecorderPlatform.IOS) return this
+    val legacy = "system-uptime"
+    if (manifest.clockId != legacy && manifest.sources.none { it.clockId == legacy }) return this
+    return copy(
+        manifest = manifest.copy(
+            clockId = if (manifest.clockId == legacy) SESSION_ELAPSED_CLOCK else manifest.clockId,
+            sources = manifest.sources.map {
+                if (it.clockId == legacy) it.copy(clockId = SESSION_ELAPSED_CLOCK) else it
+            },
+        ),
+        samples = samples.map {
+            if (it.clockId == legacy) it.copy(sourceTimeUs = it.timeUs, clockId = SESSION_ELAPSED_CLOCK) else it
+        },
+    )
 }
 
 fun RecordedSession.markInterrupted(): RecordedSession {

@@ -12,7 +12,7 @@ object CoreJson {
 
     fun encodeCatalog(catalog: ProfileCatalog): String = format.encodeToString(catalog)
     fun decodeCatalog(text: String): ProfileCatalog = format.decodeFromString(text)
-    fun encodeSession(session: RecordedSession): String = format.encodeToString(session)
+    fun encodeSession(session: RecordedSession): String = format.encodeToString(session.withoutIosUptime())
     fun decodeSession(text: String): RecordedSession =
         format.decodeFromString<RecordedSession>(text).also { it.validate() }
 }

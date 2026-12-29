@@ -66,7 +66,7 @@ internal class PhoneCapture(
     adapterMode: AdapterMode? = null,
 ) : MobileRecorder {
     private val localAir = AirSignal.entries.filter { it.bit and environmentMask != 0 }
-    private val monotonic = if (platform == RecorderPlatform.IOS) "system-uptime" else "elapsed-realtime"
+    private val monotonic = if (platform == RecorderPlatform.IOS) SESSION_ELAPSED_CLOCK else "elapsed-realtime"
     private val locationClock = if (platform == RecorderPlatform.IOS) "unix-epoch" else monotonic
     private val sources = buildList {
         add(SourceDescriptor("motion", "PHONE_MOTION", "Датчики телефона", monotonic, false, "native-1"))
@@ -169,9 +169,11 @@ internal class PhoneCapture(
             // State and samples share the observation timeline. Receipt can be later than the first fix.
             recorder.recordEvent(RecordingEvent(t, "SOURCE_STATE", source, AcquisitionState.RECEIVING), elapsed)
         }
+        // Keep only elapsed intervals for iOS uptime-based observations, including OBD replies.
+        val clock = if (source == "location") locationClock else monotonic
+        val sourceTime = if (clock == SESSION_ELAPSED_CLOCK) t else rawUs
         return recorder.appendSamples(values.map { (id, value) ->
-            TelemetrySample(id, source, t, value, sourceTimeUs = rawUs, receivedTimeUs = received,
-                clockId = if (source == "location") locationClock else monotonic)
+            TelemetrySample(id, source, t, value, sourceTimeUs = sourceTime, receivedTimeUs = received, clockId = clock)
         }, elapsed)
     }
 

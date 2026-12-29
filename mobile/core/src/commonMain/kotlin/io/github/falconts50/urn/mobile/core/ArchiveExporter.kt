@@ -6,7 +6,9 @@ import kotlinx.serialization.encodeToString
 object ArchiveExporter {
     fun export(session: RecordedSession): ByteArray = StoredZip.encode(entries(session))
 
-    fun entries(session: RecordedSession): Map<String, ByteArray> {
+    fun entries(session: RecordedSession): Map<String, ByteArray> = buildEntries(session.withoutIosUptime())
+
+    private fun buildEntries(session: RecordedSession): Map<String, ByteArray> {
         require(session.manifest.status != SessionStatus.IN_PROGRESS) { "Finalize or recover the session before exporting" }
         session.validate()
         val entries = linkedMapOf<String, ByteArray>()
